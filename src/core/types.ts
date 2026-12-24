@@ -2,7 +2,7 @@ export const FORMICA_VERSION = {
   schema: 1,
   pipeline: 1,
   generator: 3,
-  rules: 1,
+  rules: 2,
   shareBundle: 1,
 } as const
 

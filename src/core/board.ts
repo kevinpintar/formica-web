@@ -1,7 +1,14 @@
+import {
+  computeExposedMask,
+  floodExteriorAir,
+  isOnPictureEdge,
+  isPictureCoord,
+  picturePixelCount,
+} from './reachability'
 import { CLEARED, type GridCoord, type QuantizedGrid } from './types'
 
 export function isOnBorder(row: number, col: number, size: number): boolean {
-  return row === 0 || col === 0 || row === size - 1 || col === size - 1
+  return isOnPictureEdge(row, col, size)
 }
 
 export class PictureBoard {
@@ -9,19 +16,21 @@ export class PictureBoard {
   cells: Int16Array
   remainingCount: number
   private exposed: Uint8Array
+  private exterior: Uint8Array
   private claimed: Uint8Array
   private remainingByColor: Int32Array
   private exposedCountByColor: Int32Array
   private exposedCellsByColor: number[][]
 
   constructor(size: number, cells: ArrayLike<number>) {
-    if (cells.length !== size * size) {
+    if (cells.length !== picturePixelCount(size)) {
       throw new Error('Board cells must fill the square grid')
     }
     this.size = size
     this.cells = Int16Array.from(cells)
     this.remainingCount = 0
     this.exposed = new Uint8Array(cells.length)
+    this.exterior = new Uint8Array(cells.length)
     this.claimed = new Uint8Array(cells.length)
     this.remainingByColor = new Int32Array(256)
     this.exposedCountByColor = new Int32Array(256)
@@ -149,7 +158,7 @@ export class PictureBoard {
     if (color >= 0 && color < this.remainingByColor.length) {
       this.remainingByColor[color] -= 1
     }
-    this.refreshExposure(coord.row, coord.col)
+    this.absorbClearedCell(coord.row, coord.col)
   }
 
   colorReachableCount(color: number): number {
@@ -189,20 +198,67 @@ export class PictureBoard {
   private rebuildExposure(): void {
     this.exposedCountByColor.fill(0)
     this.exposedCellsByColor = Array.from({ length: 256 }, () => [])
-    for (let row = 0; row < this.size; row += 1) {
-      for (let col = 0; col < this.size; col += 1) {
-        const i = row * this.size + col
-        this.exposed[i] = 0
-        this.setExposed(i, this.computeExposed(row, col))
-      }
+    this.exterior = floodExteriorAir(this.size, this.cells)
+    const mask = computeExposedMask(this.size, this.cells)
+    for (let i = 0; i < this.cells.length; i += 1) {
+      this.exposed[i] = 0
+      this.setExposed(i, mask[i] === 1)
     }
   }
 
-  private refreshExposure(row: number, col: number): void {
-    if (row > 0) this.setExposed((row - 1) * this.size + col, this.computeExposed(row - 1, col))
-    if (row + 1 < this.size) this.setExposed((row + 1) * this.size + col, this.computeExposed(row + 1, col))
-    if (col > 0) this.setExposed(row * this.size + (col - 1), this.computeExposed(row, col - 1))
-    if (col + 1 < this.size) this.setExposed(row * this.size + (col + 1), this.computeExposed(row, col + 1))
+  private absorbClearedCell(row: number, col: number): void {
+    if (!this.touchesExteriorAir(row, col)) return
+    const queue: number[] = []
+    const start = row * this.size + col
+    if (this.exterior[start] === 0) {
+      this.exterior[start] = 1
+      queue.push(start)
+    }
+    let head = 0
+    while (head < queue.length) {
+      const i = queue[head]
+      head += 1
+      const r = Math.floor(i / this.size)
+      const c = i % this.size
+      this.exposeNeighbor(r - 1, c)
+      this.exposeNeighbor(r + 1, c)
+      this.exposeNeighbor(r, c - 1)
+      this.exposeNeighbor(r, c + 1)
+      this.enqueueCleared(r - 1, c, queue)
+      this.enqueueCleared(r + 1, c, queue)
+      this.enqueueCleared(r, c - 1, queue)
+      this.enqueueCleared(r, c + 1, queue)
+    }
+  }
+
+  private touchesExteriorAir(row: number, col: number): boolean {
+    if (isOnPictureEdge(row, col, this.size)) return true
+    return (
+      this.isExteriorAir(row - 1, col) ||
+      this.isExteriorAir(row + 1, col) ||
+      this.isExteriorAir(row, col - 1) ||
+      this.isExteriorAir(row, col + 1)
+    )
+  }
+
+  private isExteriorAir(row: number, col: number): boolean {
+    if (!isPictureCoord(row, col, this.size)) return true
+    return this.exterior[row * this.size + col] === 1
+  }
+
+  private enqueueCleared(row: number, col: number, queue: number[]): void {
+    if (!isPictureCoord(row, col, this.size)) return
+    const i = row * this.size + col
+    if (this.exterior[i] === 1 || this.cells[i] !== CLEARED) return
+    this.exterior[i] = 1
+    queue.push(i)
+  }
+
+  private exposeNeighbor(row: number, col: number): void {
+    if (!isPictureCoord(row, col, this.size)) return
+    const i = row * this.size + col
+    if (this.cells[i] === CLEARED) return
+    this.setExposed(i, true)
   }
 
   private setExposed(i: number, value: boolean): void {
@@ -219,15 +275,5 @@ export class PictureBoard {
       const index = this.exposedCellsByColor[color].indexOf(i)
       if (index >= 0) this.exposedCellsByColor[color].splice(index, 1)
     }
-  }
-
-  private computeExposed(row: number, col: number): boolean {
-    if (this.cells[row * this.size + col] === CLEARED) return false
-    if (isOnBorder(row, col, this.size)) return true
-    if (row > 0 && this.cells[(row - 1) * this.size + col] === CLEARED) return true
-    if (row + 1 < this.size && this.cells[(row + 1) * this.size + col] === CLEARED) return true
-    if (col > 0 && this.cells[row * this.size + (col - 1)] === CLEARED) return true
-    if (col + 1 < this.size && this.cells[row * this.size + (col + 1)] === CLEARED) return true
-    return false
   }
 }

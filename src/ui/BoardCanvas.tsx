@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { antRouteHome, antRouteToPixel, type RoutePoint } from '../core/ants'
 import { antTripDurationMs } from '../core/pacing'
 import { CLEARED, cssRgb, type AntTrip, type PaletteColor } from '../core/types'
 import { colorBlindSymbol } from '../core/symbols'
@@ -16,6 +17,8 @@ interface LiveAnt {
   trip: AntTrip
   born: number
   duration: number
+  outbound: RoutePoint[]
+  inbound: RoutePoint[] | null
 }
 
 export function BoardCanvas({ board, palette, trips, colorBlind, revision }: BoardCanvasProps) {
@@ -23,6 +26,10 @@ export function BoardCanvas({ board, palette, trips, colorBlind, revision }: Boa
   const antRef = useRef<HTMLCanvasElement>(null)
   const ants = useRef<LiveAnt[]>([])
   const frame = useRef(0)
+  const boardRef = useRef(board)
+  useEffect(() => {
+    boardRef.current = board
+  }, [board])
 
   useEffect(() => {
     const now = performance.now()
@@ -31,6 +38,8 @@ export function BoardCanvas({ board, palette, trips, colorBlind, revision }: Boa
         trip,
         born: now + Math.random() * 90,
         duration: antTripDurationMs(),
+        outbound: antRouteToPixel(boardRef.current, trip.target),
+        inbound: null,
       })
     }
     if (ants.current.length > 56) {
@@ -85,19 +94,16 @@ export function BoardCanvas({ board, palette, trips, colorBlind, revision }: Boa
       for (const ant of ants.current) {
         if (now < ant.born) continue
         const t = Math.min(1, (now - ant.born) / ant.duration)
-        const target = {
-          x: originX + (ant.trip.target.col + 0.5) * cell,
-          y: originY + (ant.trip.target.row + 0.5) * cell,
-        }
         const carrying = t > 0.48
-        const pos = carrying
-          ? lerp(target, lair, (t - 0.48) / 0.52)
-          : lerp(lair, target, t / 0.48)
-        const angle = carrying
-          ? Math.atan2(lair.y - target.y, lair.x - target.x)
-          : Math.atan2(target.y - lair.y, target.x - lair.x)
+        if (carrying && !ant.inbound) {
+          ant.inbound = antRouteHome(boardRef.current, ant.trip.target)
+        }
+        const route = carrying ? (ant.inbound ?? ant.outbound) : ant.outbound
+        const points = routeToCanvas(route, originX, originY, cell, lair, carrying)
+        const travel = carrying ? (t - 0.48) / 0.52 : t / 0.48
+        const sample = pointAlong(points, travel)
         const color = palette[ant.trip.colorIndex]?.srgb ?? { r: 0.45, g: 0.28, b: 0.16 }
-        drawAnt(ctx, pos.x, pos.y, angle, color, now / 140, carrying, Math.max(8, cell * 2.05))
+        drawAnt(ctx, sample.x, sample.y, sample.angle, color, now / 140, carrying, Math.max(8, cell * 2.05))
       }
       frame.current = raf
       raf = requestAnimationFrame(draw)
@@ -105,6 +111,8 @@ export function BoardCanvas({ board, palette, trips, colorBlind, revision }: Boa
     raf = requestAnimationFrame(draw)
     return () => cancelAnimationFrame(raf)
   }, [board.size, palette])
+
+
 
   return (
     <div className="board-stage">
@@ -166,9 +174,50 @@ function drawPixels(
   }
 }
 
-function lerp(a: { x: number; y: number }, b: { x: number; y: number }, t: number) {
-  const u = Math.min(1, Math.max(0, t))
-  return { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u }
+function routeToCanvas(
+  route: RoutePoint[],
+  originX: number,
+  originY: number,
+  cell: number,
+  lair: { x: number; y: number },
+  carrying: boolean,
+) {
+  const points = route.map((step) => ({
+    x: originX + (step.col + 0.5) * cell,
+    y: originY + (step.row + 0.5) * cell,
+  }))
+  if (carrying) return [...points, lair]
+  return [lair, ...points]
+}
+
+function pointAlong(points: Array<{ x: number; y: number }>, t: number) {
+  if (points.length === 0) return { x: 0, y: 0, angle: 0 }
+  if (points.length === 1) return { x: points[0].x, y: points[0].y, angle: 0 }
+  const lengths: number[] = []
+  let total = 0
+  for (let i = 1; i < points.length; i += 1) {
+    const dist = Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y)
+    lengths.push(dist)
+    total += dist
+  }
+  let remain = Math.min(1, Math.max(0, t)) * total
+  for (let i = 0; i < lengths.length; i += 1) {
+    const span = lengths[i]
+    if (remain <= span || i === lengths.length - 1) {
+      const u = span === 0 ? 1 : remain / span
+      const a = points[i]
+      const b = points[i + 1]
+      return {
+        x: a.x + (b.x - a.x) * u,
+        y: a.y + (b.y - a.y) * u,
+        angle: Math.atan2(b.y - a.y, b.x - a.x),
+      }
+    }
+    remain -= span
+  }
+  const last = points[points.length - 1]
+  const prev = points[points.length - 2]
+  return { x: last.x, y: last.y, angle: Math.atan2(last.y - prev.y, last.x - prev.x) }
 }
 
 function drawAnt(

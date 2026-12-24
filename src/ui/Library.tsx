@@ -63,7 +63,7 @@ export function Library({
         </div>
         <div className="card-grid">
           {puzzles.map((puzzle) => {
-            const difficulty = estimatePreviewDifficulty(puzzle.palette, puzzle.gridSize, puzzle.hueCount)
+            const difficulty = estimatePreviewDifficulty(puzzle.palette, puzzle.gridSize, puzzle.hueCount, puzzle.grid)
             const score = scoreToBeat(puzzle.stats, puzzle.grid.size * puzzle.grid.size)
             return (
               <article className="puzzle-card" key={puzzle.id}>
