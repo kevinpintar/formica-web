@@ -1,0 +1,244 @@
+import { describe, expect, it } from 'vitest'
+import { PictureBoard } from './board'
+import { createClock, elapsedSeconds, freezeClock, pauseClock, resetClock, resumeClock, startClock } from './clock'
+import { generateLayout } from './generator'
+import { srgbToOklab } from './oklab'
+import { partitionStacks } from './partition'
+import { quantize } from './quantizer'
+import { accountingHolds, channelAccountingHolds, RulesEngine } from './rules'
+import { sampleImage } from './samples'
+import {
+  clampRating,
+  decodeStats,
+  formatCompact,
+  formatMmss,
+  hudScoreLabel,
+  libraryScoreLabel,
+  recordFailure,
+  recordPlay,
+  recordWin,
+  scoreToBeat,
+} from './scoring'
+import { DEFAULT_BIAS, emptyStats } from './types'
+
+function solidImage(size: number, color: { r: number; g: number; b: number }) {
+  return {
+    width: size,
+    height: size,
+    pixels: Array.from({ length: size * size }, () => ({ ...color })),
+  }
+}
+
+function checkerImage(size: number) {
+  const pixels = []
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const on = (x + y) % 2 === 0
+      pixels.push(on ? { r: 0.9, g: 0.2, b: 0.2 } : { r: 0.2, g: 0.3, b: 0.85 })
+    }
+  }
+  return { width: size, height: size, pixels }
+}
+
+describe('Oklab quantization', () => {
+  it('converts sRGB primaries into distinct Oklab coordinates', () => {
+    const red = srgbToOklab({ r: 1, g: 0, b: 0 })
+    const green = srgbToOklab({ r: 0, g: 1, b: 0 })
+    const blue = srgbToOklab({ r: 0, g: 0, b: 1 })
+    expect(red.a).toBeGreaterThan(0)
+    expect(green.a).toBeLessThan(0)
+    expect(blue.b).toBeLessThan(0)
+  })
+
+  it('quantizes a fixture to a stable palette with exact full-grid counts and no dithering', () => {
+    const image = checkerImage(32)
+    const first = quantize(image, 32, 8, DEFAULT_BIAS, 42n)
+    const second = quantize(image, 32, 8, DEFAULT_BIAS, 42n)
+    expect(first.grid.size).toBe(32)
+    expect(first.grid.cells).toHaveLength(32 * 32)
+    expect(first.colorCounts.reduce((sum, n) => sum + n, 0)).toBe(32 * 32)
+    expect(accountingHolds(first.grid, first.colorCounts)).toBe(true)
+    expect(first.palette.length).toBeGreaterThanOrEqual(2)
+    expect(first.palette.length).toBeLessThanOrEqual(8)
+    expect(first.grid.cells).toEqual(second.grid.cells)
+    expect(first.palette).toEqual(second.palette)
+    const unique = new Set(first.grid.cells)
+    expect(unique.size).toBe(first.palette.length)
+  })
+
+  it('keeps hue count inside 8...32 and supports every board size', () => {
+    const image = sampleImage('citrus', 64)
+    for (const size of [32, 48, 64, 96, 128]) {
+      const result = quantize(image, size, 12, DEFAULT_BIAS, 7n)
+      expect(result.grid.size).toBe(size)
+      expect(result.effectiveHueCount).toBeGreaterThanOrEqual(1)
+      expect(result.effectiveHueCount).toBeLessThanOrEqual(12)
+      expect(result.colorCounts.reduce((sum, n) => sum + n, 0)).toBe(size * size)
+    }
+    const clamped = quantize(solidImage(16, { r: 0.4, g: 0.5, b: 0.2 }), 64, 99, DEFAULT_BIAS, 1n)
+    expect(clamped.effectiveHueCount).toBeLessThanOrEqual(32)
+  })
+})
+
+describe('exposed-pixel reachability', () => {
+  it('exposes only border pixels on a fresh board and opens interior cells after a neighbor is cleared', () => {
+    const size = 4
+    const cells = Array.from({ length: size * size }, (_, i) => i % 3)
+    const board = new PictureBoard(size, cells)
+    expect(board.isExposed(0, 0)).toBe(true)
+    expect(board.isExposed(1, 1)).toBe(false)
+    expect(board.isExposed(2, 2)).toBe(false)
+    board.clear({ row: 0, col: 1 })
+    expect(board.isExposed(1, 1)).toBe(true)
+    expect(board.isCleared(0, 1)).toBe(true)
+    expect(board.remainingCount).toBe(size * size - 1)
+  })
+
+  it('lets a matching stack gather exposed pixels and wait when its color is buried', () => {
+    const size = 4
+    const cells = [
+      0, 0, 0, 0,
+      0, 1, 1, 0,
+      0, 1, 1, 0,
+      0, 0, 0, 0,
+    ]
+    const grid = { size, cells }
+    const engine = RulesEngine.fromLayout(
+      grid,
+      2,
+      [[{ id: 1, colorIndex: 1, count: 4 }], [{ id: 9, colorIndex: 0, count: 12 }], [], []],
+      1n,
+    )
+    expect(engine.state.board.hasExposed(1)).toBe(false)
+    engine.apply({ type: 'selectChannel', channel: 0 })
+    expect(engine.state.slots[0]?.remaining).toBe(4)
+    expect(engine.outcome).toBe('playing')
+
+    const opener = RulesEngine.fromLayout(
+      grid,
+      2,
+      [[{ id: 2, colorIndex: 0, count: 12 }], [{ id: 3, colorIndex: 1, count: 4 }], [], []],
+      2n,
+    )
+    opener.apply({ type: 'selectChannel', channel: 0 })
+    expect(opener.state.board.remainingCountOf(0)).toBe(0)
+    opener.apply({ type: 'selectChannel', channel: 1 })
+    expect(opener.outcome).toBe('won')
+  })
+})
+
+describe('constructive solvable generation', () => {
+  it('partitions stacks with exact per-color accounting', () => {
+    const counts = [40, 24, 16, 8, 8, 8, 8, 16]
+    const stacks = partitionStacks(counts, 32, 99n)
+    const sums = counts.map(() => 0)
+    for (const stack of stacks) sums[stack.colorIndex] += stack.count
+    expect(sums).toEqual(counts)
+  })
+
+  it('generates a citrus layout with exact accounting and at least one booster-free win', () => {
+    const image = sampleImage('citrus', 96)
+    const quantized = quantize(image, 32, 10, DEFAULT_BIAS, 11n)
+    const generated = generateLayout('citrus', quantized.grid, quantized.palette, quantized.colorCounts, 12345n)
+    expect(channelAccountingHolds(generated.layout.channels, quantized.colorCounts)).toBe(true)
+    expect(generated.layout.channels).toHaveLength(4)
+    expect(generated.verification.winningOrdersFound).toBeGreaterThanOrEqual(1)
+    const order = generated.verification.winningOrders[0]
+    if (order) {
+      const engine = RulesEngine.fromLayout(
+        quantized.grid,
+        quantized.palette.length,
+        generated.layout.channels,
+        12345n,
+      )
+      for (const channel of order.channels) {
+        engine.apply({ type: 'selectChannel', channel })
+      }
+      expect(engine.outcome).toBe('won')
+    } else {
+      expect(generated.layout.winningOrdersFound).toBeGreaterThanOrEqual(1)
+    }
+  })
+})
+
+describe('two-tier scoring, ratings, and timer formatting', () => {
+  it('formats live MM:SS clocks and compact score labels', () => {
+    expect(formatMmss(0)).toBe('00:00')
+    expect(formatMmss(5)).toBe('00:05')
+    expect(formatMmss(78)).toBe('01:18')
+    expect(formatMmss(61.9)).toBe('01:01')
+    expect(formatMmss(600)).toBe('10:00')
+    expect(formatMmss(-3)).toBe('00:00')
+    expect(formatCompact(78)).toBe('1:18')
+    expect(hudScoreLabel({ kind: 'unplayed' })).toBe('No score yet')
+    expect(libraryScoreLabel({ kind: 'unplayed' })).toBe('Unplayed')
+    expect(hudScoreLabel({ kind: 'pixelsEaten', pixels: 1840, total: 2304 })).toBe('Best 1,840 px')
+    expect(hudScoreLabel({ kind: 'completionTime', seconds: 78 })).toBe('Beat 1:18')
+  })
+
+  it('uses best pixels eaten until the first clear, then fastest completion time forever', () => {
+    let stats = emptyStats()
+    expect(scoreToBeat(stats, 2304)).toEqual({ kind: 'unplayed' })
+
+    stats = recordPlay(stats, '1')
+    let failure = recordFailure(stats, 840, 2304, 22)
+    stats = failure.stats
+    expect(stats.bestPixelsEaten).toBe(840)
+    expect(failure.outcome.isNewRecord).toBe(true)
+    expect(scoreToBeat(stats, 2304)).toEqual({ kind: 'pixelsEaten', pixels: 840, total: 2304 })
+
+    stats = recordPlay(stats, '2')
+    const clear = recordWin(stats, 78, 24, 2304, 2304)
+    stats = clear.stats
+    expect(clear.outcome.isFirstClear).toBe(true)
+    expect(clear.outcome.isNewRecord).toBe(true)
+    expect(stats.bestTimeSeconds).toBe(78)
+    expect(scoreToBeat(stats, 2304)).toEqual({ kind: 'completionTime', seconds: 78 })
+
+    stats = recordPlay(stats, '3')
+    const faster = recordWin(stats, 61.4, 22, 2304, 2304)
+    stats = faster.stats
+    expect(faster.outcome.isNewRecord).toBe(true)
+    expect(stats.bestTimeSeconds).toBe(61.4)
+
+    stats = recordPlay(stats, '4')
+    const slower = recordWin(stats, 90, 30, 2304, 2304)
+    expect(slower.outcome.isNewRecord).toBe(false)
+    expect(slower.stats.bestTimeSeconds).toBe(61.4)
+
+    stats = recordPlay(faster.stats, '5')
+    failure = recordFailure(stats, 2000, 2304, 55)
+    expect(failure.outcome.isNewRecord).toBe(false)
+    expect(scoreToBeat(failure.stats, 2304)).toEqual({ kind: 'completionTime', seconds: 61.4 })
+  })
+
+  it('decodes legacy stats and clamps personal ratings to 1...5', () => {
+    const legacy = decodeStats({ plays: 3, wins: 2, bestTime: 19, bestMoves: 14 })
+    expect(legacy.bestPixelsEaten).toBe(0)
+    expect(legacy.bestTimeSeconds).toBe(19)
+    expect(scoreToBeat(legacy, 1024)).toEqual({ kind: 'completionTime', seconds: 19 })
+    expect(clampRating(0)).toBe(1)
+    expect(clampRating(9)).toBe(5)
+    expect(clampRating(3)).toBe(3)
+    expect(clampRating(null)).toBe(null)
+  })
+
+  it('starts, pauses, resumes, freezes, and resets the gameplay clock', () => {
+    let clock = createClock()
+    const t0 = 1_000_000
+    expect(elapsedSeconds(clock, t0)).toBe(0)
+    clock = startClock(clock, t0)
+    expect(elapsedSeconds(clock, t0 + 4000)).toBeCloseTo(4)
+    clock = pauseClock(clock, t0 + 4000)
+    expect(elapsedSeconds(clock, t0 + 20_000)).toBeCloseTo(4)
+    clock = resumeClock(clock, t0 + 20_000)
+    expect(elapsedSeconds(clock, t0 + 23_000)).toBeCloseTo(7)
+    clock = freezeClock(clock, t0 + 23_000)
+    expect(elapsedSeconds(clock, t0 + 40_000)).toBeCloseTo(7)
+    clock = resumeClock(clock, t0 + 40_000)
+    expect(elapsedSeconds(clock, t0 + 50_000)).toBeCloseTo(7)
+    clock = resetClock()
+    expect(clock.hasStarted).toBe(false)
+    expect(elapsedSeconds(clock, t0 + 80_000)).toBe(0)
+  })
+})
