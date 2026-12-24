@@ -259,12 +259,19 @@ function chooseChannel(engine: RulesEngine, policy: PlayPolicy, rng: SeededGener
   return scored[rng.nextInt(scored.length)].channel
 }
 
+function stackMoveBudget(state: GameState): number {
+  const queued = state.channels.reduce((sum, channel) => sum + channel.length, 0)
+  const staged = state.slots.reduce((sum, slot) => sum + (slot ? 1 : 0), 0)
+  return (queued + staged) * 3
+}
+
 function playout(initial: GameState, policy: PlayPolicy, seed: bigint): WinningOrder | null {
   const engine = new RulesEngine(cloneState(initial))
   const rng = new SeededGenerator(seed)
   const order: number[] = []
   let guard = 0
-  while (engine.outcome === 'playing' && guard < 400) {
+  const moveBudget = Math.max(400, stackMoveBudget(initial))
+  while (engine.outcome === 'playing' && guard < moveBudget) {
     guard += 1
     const channel = chooseChannel(engine, policy, rng)
     if (channel === null) break
@@ -290,7 +297,8 @@ function tracedPlayout(
   let tightDecisions = 0
   let safeSum = 0
   let guard = 0
-  while (engine.outcome === 'playing' && guard < 400) {
+  const moveBudget = Math.max(400, stackMoveBudget(initial))
+  while (engine.outcome === 'playing' && guard < moveBudget) {
     guard += 1
     const moves = selectableChannels(engine.state)
     legalMoves += moves.length

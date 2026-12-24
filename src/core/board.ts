@@ -9,6 +9,7 @@ export class PictureBoard {
   cells: Int16Array
   remainingCount: number
   private exposed: Uint8Array
+  private claimed: Uint8Array
   private remainingByColor: Int32Array
   private exposedCountByColor: Int32Array
   private exposedCellsByColor: number[][]
@@ -21,6 +22,7 @@ export class PictureBoard {
     this.cells = Int16Array.from(cells)
     this.remainingCount = 0
     this.exposed = new Uint8Array(cells.length)
+    this.claimed = new Uint8Array(cells.length)
     this.remainingByColor = new Int32Array(256)
     this.exposedCountByColor = new Int32Array(256)
     this.exposedCellsByColor = Array.from({ length: 256 }, () => [])
@@ -39,6 +41,7 @@ export class PictureBoard {
 
   clone(): PictureBoard {
     const copy = new PictureBoard(this.size, this.cells)
+    copy.claimed.set(this.claimed)
     return copy
   }
 
@@ -58,15 +61,27 @@ export class PictureBoard {
     return this.exposed[row * this.size + col] === 1
   }
 
+  isClaimed(row: number, col: number): boolean {
+    return this.claimed[row * this.size + col] === 1
+  }
+
   exposedMask(): boolean[] {
     return Array.from(this.exposed, (value) => value === 1)
   }
 
   exposedCoords(color: number): GridCoord[] {
+    return this.collectExposedCoords(color, false)
+  }
+
+  unclaimedExposedCoords(color: number): GridCoord[] {
+    return this.collectExposedCoords(color, true)
+  }
+
+  private collectExposedCoords(color: number, unclaimedOnly: boolean): GridCoord[] {
     if (color < 0 || color >= this.exposedCellsByColor.length) return []
     const coords: GridCoord[] = []
     for (const i of this.exposedCellsByColor[color]) {
-      if (this.exposed[i] === 1 && this.cells[i] === color) {
+      if (this.exposed[i] === 1 && this.cells[i] === color && (!unclaimedOnly || this.claimed[i] === 0)) {
         coords.push({ row: Math.floor(i / this.size), col: i % this.size })
       }
     }
@@ -88,6 +103,31 @@ export class PictureBoard {
     return this.exposedCount(color) > 0
   }
 
+  hasUnclaimedExposed(color: number): boolean {
+    return this.unclaimedExposedCount(color) > 0
+  }
+
+  unclaimedExposedCount(color: number): number {
+    if (color < 0 || color >= this.exposedCellsByColor.length) return 0
+    let count = 0
+    for (const i of this.exposedCellsByColor[color]) {
+      if (this.exposed[i] === 1 && this.cells[i] === color && this.claimed[i] === 0) count += 1
+    }
+    return count
+  }
+
+  claim(coord: GridCoord): boolean {
+    const i = coord.row * this.size + coord.col
+    if (this.cells[i] === CLEARED || this.exposed[i] !== 1 || this.claimed[i] === 1) return false
+    this.claimed[i] = 1
+    return true
+  }
+
+  unclaim(coord: GridCoord): void {
+    const i = coord.row * this.size + coord.col
+    this.claimed[i] = 0
+  }
+
   exposedCount(color: number): number {
     if (color < 0 || color >= this.exposedCountByColor.length) return 0
     return this.exposedCountByColor[color]
@@ -103,6 +143,7 @@ export class PictureBoard {
     if (this.cells[i] === CLEARED) return
     const color = this.cells[i]
     this.setExposed(i, false)
+    this.claimed[i] = 0
     this.cells[i] = CLEARED
     this.remainingCount -= 1
     if (color >= 0 && color < this.remainingByColor.length) {

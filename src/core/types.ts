@@ -1,7 +1,7 @@
 export const FORMICA_VERSION = {
   schema: 1,
   pipeline: 1,
-  generator: 2,
+  generator: 3,
   rules: 1,
   shareBundle: 1,
 } as const
@@ -89,6 +89,7 @@ export interface GridCoord {
 }
 
 export interface AntTrip {
+  id: number
   slot: number
   stackID: number
   colorIndex: number

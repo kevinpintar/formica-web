@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { antTripDurationMs } from '../core/pacing'
 import { CLEARED, cssRgb, type AntTrip, type PaletteColor } from '../core/types'
 import { colorBlindSymbol } from '../core/symbols'
 import type { PictureBoard } from '../core/board'
@@ -28,12 +29,12 @@ export function BoardCanvas({ board, palette, trips, colorBlind, revision }: Boa
     for (const trip of trips) {
       ants.current.push({
         trip,
-        born: now + Math.random() * 180,
-        duration: 720 + Math.random() * 280,
+        born: now + Math.random() * 90,
+        duration: antTripDurationMs(),
       })
     }
-    if (ants.current.length > 80) {
-      ants.current.splice(0, ants.current.length - 80)
+    if (ants.current.length > 56) {
+      ants.current.splice(0, ants.current.length - 56)
     }
   }, [trips])
 
@@ -96,7 +97,7 @@ export function BoardCanvas({ board, palette, trips, colorBlind, revision }: Boa
           ? Math.atan2(lair.y - target.y, lair.x - target.x)
           : Math.atan2(target.y - lair.y, target.x - lair.x)
         const color = palette[ant.trip.colorIndex]?.srgb ?? { r: 0.45, g: 0.28, b: 0.16 }
-        drawAnt(ctx, pos.x, pos.y, angle, color, now / 90, carrying, Math.max(7, cell * 1.8))
+        drawAnt(ctx, pos.x, pos.y, angle, color, now / 140, carrying, Math.max(8, cell * 2.05))
       }
       frame.current = raf
       raf = requestAnimationFrame(draw)

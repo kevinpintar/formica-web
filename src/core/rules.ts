@@ -25,6 +25,8 @@ export interface GameState {
   layoutSeed: bigint
   moves: number
   collected: number
+  inFlight: AntTrip[]
+  nextTripID: number
 }
 
 export function emptyBoosters(): BoosterState {
@@ -63,6 +65,8 @@ export function createGameState(
     layoutSeed,
     moves: 0,
     collected: 0,
+    inFlight: [],
+    nextTripID: 1,
   }
 }
 
@@ -76,6 +80,8 @@ export function cloneState(state: GameState): GameState {
     layoutSeed: state.layoutSeed,
     moves: state.moves,
     collected: state.collected,
+    inFlight: state.inFlight.map((trip) => ({ ...trip, target: { ...trip.target } })),
+    nextTripID: state.nextTripID,
   }
 }
 
@@ -143,15 +149,12 @@ export class RulesEngine {
 
   get isLost(): boolean {
     if (remainingPixels(this.state) === 0) return false
-    const progressPossible = this.state.slots.some(
-      (slot) =>
-        slot !== null &&
-        (slot.remaining <= 0 || (slot.remaining > 0 && this.state.board.hasExposed(slot.stack.colorIndex))),
+    if (this.state.inFlight.length > 0) return false
+    if (hasOpenSlot(this.state)) return false
+    const canGather = this.state.slots.some(
+      (slot) => slot !== null && slot.remaining > 0 && this.state.board.hasUnclaimedExposed(slot.stack.colorIndex),
     )
-    if (progressPossible) return false
-    if (!hasOpenSlot(this.state)) return true
-    if (queuedStackCount(this.state) === 0 && occupiedSlotCount(this.state) > 0) return true
-    return false
+    return !canGather
   }
 
   legalActions(): PlayerAction[] {
@@ -229,14 +232,32 @@ export class RulesEngine {
     return events
   }
 
+  collectAntBatch(maxPerSlot: number[], clearFinished = false): GameEvent[] {
+    const events: GameEvent[] = []
+    this.launchAnts(events, maxPerSlot)
+    if (clearFinished) this.clearFinishedSlotsInto(events)
+    return events
+  }
+
+  completePickups(): GameEvent[] {
+    const events: GameEvent[] = []
+    this.pickupAll(events)
+    this.clearFinishedSlotsInto(events)
+    this.appendTerminalEvents(events)
+    return events
+  }
+
+  completePickup(tripID: number): GameEvent[] {
+    const events: GameEvent[] = []
+    this.pickupTrip(tripID, events)
+    this.clearFinishedSlotsInto(events)
+    this.appendTerminalEvents(events)
+    return events
+  }
+
   clearFinishedSlots(): GameEvent[] {
     const events: GameEvent[] = []
-    this.state.slots.forEach((staged, slotIndex) => {
-      if (staged && staged.remaining <= 0) {
-        this.state.slots[slotIndex] = null
-        events.push({ type: 'stackCleared', slot: slotIndex, stackID: staged.stack.id })
-      }
-    })
+    this.clearFinishedSlotsInto(events)
     return events
   }
 
@@ -312,7 +333,7 @@ export class RulesEngine {
     const color = staged.stack.colorIndex
     let remaining = staged.remaining
     const collected: GridCoord[] = []
-    for (const coord of this.state.board.exposedCoords(color)) {
+    for (const coord of this.state.board.unclaimedExposedCoords(color)) {
       if (remaining <= 0) break
       this.state.board.clear(coord)
       collected.push(coord)
@@ -327,6 +348,9 @@ export class RulesEngine {
       }
     }
     staged.remaining = remaining
+    this.state.inFlight = this.state.inFlight.filter(
+      (trip) => !collected.some((coord) => coord.row === trip.target.row && coord.col === trip.target.col),
+    )
     this.state.collected += collected.length
     if (collected.length > 0) events.push({ type: 'pixelsCollected', coords: collected })
     if (staged.remaining <= 0) {
@@ -340,6 +364,7 @@ export class RulesEngine {
     const coords = this.state.board.remainingCoords(color)
     if (coords.length === 0) throw new Error('invalidMagnetTarget')
     for (const coord of coords) this.state.board.clear(coord)
+    this.state.inFlight = this.state.inFlight.filter((trip) => trip.colorIndex !== color)
     this.state.collected += coords.length
     events.push({ type: 'pixelsCollected', coords })
     this.state.slots.forEach((staged, index) => {
@@ -354,53 +379,79 @@ export class RulesEngine {
   }
 
   private resolve(events: GameEvent[]): void {
-    let progressed = true
-    while (progressed) {
-      progressed = this.resolveOnce(events, true)
+    let guard = 0
+    while (guard < 100_000) {
+      guard += 1
+      const launched = this.resolveOnce(events, true)
+      if (!launched) break
     }
   }
 
   private resolveOnce(events: GameEvent[], clearFinished: boolean): boolean {
+    const unlimited = this.state.slots.map((slot) => (slot ? slot.remaining : 0))
+    const launched = this.launchAnts(events, unlimited)
+    if (launched > 0) this.pickupAll(events)
+    if (clearFinished) this.clearFinishedSlotsInto(events)
+    return launched > 0
+  }
+
+  private launchAnts(events: GameEvent[], maxPerSlot: number[]): number {
     const trips: AntTrip[] = []
-    const collected: GridCoord[] = []
-    const cleared: Array<[number, number]> = []
-    let progressed = false
     for (let slotIndex = 0; slotIndex < this.state.slots.length; slotIndex += 1) {
       const staged = this.state.slots[slotIndex]
       if (!staged || staged.remaining <= 0) continue
-      while (staged.remaining > 0) {
-        const targets = this.state.board.exposedCoords(staged.stack.colorIndex)
-        if (targets.length === 0) break
-        const take = Math.min(staged.remaining, targets.length)
-        for (let i = 0; i < take; i += 1) {
-          const coord = targets[i]
-          this.state.board.clear(coord)
-          trips.push({
-            slot: slotIndex,
-            stackID: staged.stack.id,
-            colorIndex: staged.stack.colorIndex,
-            target: coord,
-          })
-          collected.push(coord)
-          staged.remaining -= 1
-          this.state.collected += 1
-          progressed = true
-        }
-      }
-      if (staged.remaining <= 0 && clearFinished) {
-        this.state.slots[slotIndex] = null
-        cleared.push([slotIndex, staged.stack.id])
-        progressed = true
+      let budget = Math.max(0, Math.floor(maxPerSlot[slotIndex] ?? 0))
+      const targets = this.state.board.unclaimedExposedCoords(staged.stack.colorIndex)
+      for (const coord of targets) {
+        if (staged.remaining <= 0 || budget <= 0) break
+        if (!this.state.board.isExposed(coord.row, coord.col)) continue
+        if (this.state.board.get(coord.row, coord.col) !== staged.stack.colorIndex) continue
+        if (!this.state.board.claim(coord)) continue
+        trips.push({
+          id: this.state.nextTripID,
+          slot: slotIndex,
+          stackID: staged.stack.id,
+          colorIndex: staged.stack.colorIndex,
+          target: coord,
+        })
+        this.state.nextTripID += 1
+        staged.remaining -= 1
+        budget -= 1
       }
     }
     if (trips.length > 0) {
+      this.state.inFlight.push(...trips)
       events.push({ type: 'antsDispatched', trips })
-      events.push({ type: 'pixelsCollected', coords: collected })
     }
-    for (const [slot, stackID] of cleared) {
-      events.push({ type: 'stackCleared', slot, stackID })
+    return trips.length
+  }
+
+  private pickupAll(events: GameEvent[]): void {
+    const trips = [...this.state.inFlight]
+    for (const trip of trips) this.pickupTrip(trip.id, events)
+  }
+
+  private pickupTrip(tripID: number, events: GameEvent[]): void {
+    const index = this.state.inFlight.findIndex((trip) => trip.id === tripID)
+    if (index < 0) return
+    const trip = this.state.inFlight[index]
+    this.state.inFlight.splice(index, 1)
+    if (this.state.board.get(trip.target.row, trip.target.col) === trip.colorIndex) {
+      this.state.board.clear(trip.target)
+      this.state.collected += 1
+      events.push({ type: 'pixelsCollected', coords: [trip.target] })
+    } else {
+      this.state.board.unclaim(trip.target)
     }
-    return progressed
+  }
+
+  private clearFinishedSlotsInto(events: GameEvent[]): void {
+    this.state.slots.forEach((staged, slotIndex) => {
+      if (!staged || staged.remaining > 0) return
+      if (this.state.inFlight.some((trip) => trip.slot === slotIndex)) return
+      this.state.slots[slotIndex] = null
+      events.push({ type: 'stackCleared', slot: slotIndex, stackID: staged.stack.id })
+    })
   }
 
   private appendTerminalEvents(events: GameEvent[]): void {

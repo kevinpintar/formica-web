@@ -3,7 +3,8 @@ import { PictureBoard } from './board'
 import { createClock, elapsedSeconds, freezeClock, pauseClock, resetClock, resumeClock, startClock } from './clock'
 import { generateLayout } from './generator'
 import { srgbToOklab } from './oklab'
-import { partitionStacks } from './partition'
+import { computeDispatchIntervalMs, computeMaxInFlight } from './pacing'
+import { maxStackSize, partitionStacks, stackSizeRange } from './partition'
 import { quantize } from './quantizer'
 import { accountingHolds, channelAccountingHolds, RulesEngine } from './rules'
 import { sampleImage } from './samples'
@@ -125,6 +126,114 @@ describe('exposed-pixel reachability', () => {
     opener.apply({ type: 'selectChannel', channel: 1 })
     expect(opener.outcome).toBe('won')
   })
+
+  it('does not launch an ant toward an interior pixel until the blocking neighbor is actually cleared', () => {
+    const size = 4
+    const cells = [
+      0, 0, 0, 0,
+      0, 1, 1, 0,
+      0, 1, 1, 0,
+      0, 0, 0, 0,
+    ]
+    const engine = RulesEngine.fromLayout(
+      { size, cells },
+      2,
+      [[{ id: 1, colorIndex: 1, count: 4 }], [{ id: 2, colorIndex: 0, count: 12 }], [], []],
+      3n,
+    )
+    engine.placeChannel(0)
+    const blockedLaunch = engine.collectAntBatch([4], false)
+    expect(blockedLaunch.some((event) => event.type === 'antsDispatched')).toBe(false)
+    expect(engine.state.board.hasUnclaimedExposed(1)).toBe(false)
+    expect(engine.state.board.isExposed(1, 1)).toBe(false)
+
+    engine.placeChannel(1)
+    const borderLaunch = engine.collectAntBatch([0, 12], false)
+    const dispatched = borderLaunch.find((event) => event.type === 'antsDispatched')
+    expect(dispatched && dispatched.type === 'antsDispatched' ? dispatched.trips.length : 0).toBeGreaterThan(0)
+    expect(engine.state.board.isCleared(0, 1)).toBe(false)
+    expect(engine.state.board.isExposed(1, 1)).toBe(false)
+    const stillBlocked = engine.collectAntBatch([4, 0], false)
+    expect(stillBlocked.some((event) => event.type === 'antsDispatched')).toBe(false)
+
+    engine.completePickups()
+    expect(engine.state.board.isExposed(1, 1)).toBe(true)
+    expect(engine.state.board.hasUnclaimedExposed(1)).toBe(true)
+
+    const interiorLaunch = engine.collectAntBatch([4, 0], false)
+    const interior = interiorLaunch.find((event) => event.type === 'antsDispatched')
+    expect(interior && interior.type === 'antsDispatched' ? interior.trips.length : 0).toBeGreaterThan(0)
+    expect(interior && interior.type === 'antsDispatched' ? interior.trips.every((item) => item.colorIndex === 1) : false).toBe(
+      true,
+    )
+    expect(
+      interior && interior.type === 'antsDispatched'
+        ? interior.trips.every((item) => engine.state.board.isClaimed(item.target.row, item.target.col))
+        : false,
+    ).toBe(true)
+  })
+
+  it('never lets two ants claim the same exposed pixel', () => {
+    const size = 3
+    const cells = [
+      1, 0, 0,
+      0, 0, 0,
+      0, 0, 0,
+    ]
+    const engine = RulesEngine.fromLayout(
+      { size, cells },
+      2,
+      [[{ id: 1, colorIndex: 1, count: 1 }], [{ id: 2, colorIndex: 1, count: 1 }], [], []],
+      4n,
+    )
+    engine.placeChannel(0)
+    engine.placeChannel(1)
+    expect(engine.state.board.unclaimedExposedCoords(1)).toHaveLength(1)
+
+    const first = engine.collectAntBatch([1, 1], false)
+    const firstTrips = first.find((event) => event.type === 'antsDispatched')
+    expect(firstTrips && firstTrips.type === 'antsDispatched' ? firstTrips.trips.length : 0).toBe(1)
+    const claimed = firstTrips && firstTrips.type === 'antsDispatched' ? firstTrips.trips[0].target : null
+    expect(claimed).toEqual({ row: 0, col: 0 })
+    expect(engine.state.board.isClaimed(0, 0)).toBe(true)
+    expect(engine.state.board.unclaimedExposedCoords(1)).toHaveLength(0)
+
+    const second = engine.collectAntBatch([1, 1], false)
+    expect(second.some((event) => event.type === 'antsDispatched')).toBe(false)
+    expect(engine.state.inFlight).toHaveLength(1)
+    expect(engine.state.slots.filter((slot) => slot && slot.remaining > 0)).toHaveLength(1)
+  })
+
+  it('declares deadlock only when slots are full, no ants are flying, and no unclaimed exposed match remains', () => {
+    const size = 3
+    const cells = [
+      0, 0, 0,
+      0, 1, 0,
+      0, 0, 0,
+    ]
+    const engine = RulesEngine.fromLayout(
+      { size, cells },
+      2,
+      [
+        [
+          { id: 1, colorIndex: 1, count: 1 },
+          { id: 5, colorIndex: 1, count: 1 },
+        ],
+        [{ id: 2, colorIndex: 1, count: 1 }],
+        [{ id: 3, colorIndex: 1, count: 1 }],
+        [{ id: 4, colorIndex: 1, count: 1 }],
+      ],
+      5n,
+    )
+    engine.placeChannel(0)
+    engine.placeChannel(1)
+    engine.placeChannel(2)
+    engine.placeChannel(3)
+    engine.placeChannel(0)
+    expect(engine.state.slots.every((slot) => slot !== null)).toBe(true)
+    expect(engine.state.board.hasUnclaimedExposed(1)).toBe(false)
+    expect(engine.isLost).toBe(true)
+  })
 })
 
 describe('constructive solvable generation', () => {
@@ -136,6 +245,39 @@ describe('constructive solvable generation', () => {
     expect(sums).toEqual(counts)
   })
 
+  it('caps stack sizes by grid and splits leftover remainders instead of a giant tail stack', () => {
+    const cases: Array<{ size: 32 | 48 | 64 | 96 | 128; counts: number[] }> = [
+      { size: 32, counts: [420, 204, 180, 120, 100] },
+      { size: 48, counts: [900, 400, 304, 250, 200, 150, 100] },
+      { size: 64, counts: [1800, 700, 500, 400, 296, 200, 200] },
+      { size: 96, counts: [3200, 1800, 1400, 900, 700, 616, 400, 200] },
+      { size: 128, counts: [5200, 3100, 2400, 1800, 1400, 1100, 784, 600] },
+    ]
+    for (const fixture of cases) {
+      const total = fixture.counts.reduce((sum, n) => sum + n, 0)
+      expect(total).toBe(fixture.size * fixture.size)
+      const stacks = partitionStacks(fixture.counts, fixture.size, 204n)
+      const cap = maxStackSize(fixture.size)
+      const range = stackSizeRange(fixture.size)
+      expect(stacks.every((stack) => stack.count <= cap)).toBe(true)
+      expect(stacks.some((stack) => stack.count >= 204)).toBe(false)
+      const typical = stacks.filter((stack) => stack.count >= range.targetMin)
+      if (typical.length > 0) {
+        const mean = typical.reduce((sum, stack) => sum + stack.count, 0) / typical.length
+        expect(mean).toBeGreaterThanOrEqual(range.targetMin - 4)
+        expect(mean).toBeLessThanOrEqual(range.hardCap)
+      }
+      const sums = fixture.counts.map(() => 0)
+      for (const stack of stacks) sums[stack.colorIndex] += stack.count
+      expect(sums).toEqual(fixture.counts)
+    }
+
+    const leftover = partitionStacks([204], 64, 7n)
+    expect(leftover.every((stack) => stack.count <= 48)).toBe(true)
+    expect(leftover.reduce((sum, stack) => sum + stack.count, 0)).toBe(204)
+    expect(Math.max(...leftover.map((stack) => stack.count))).toBeLessThan(80)
+  })
+
   it('generates a citrus layout with exact accounting and at least one booster-free win', () => {
     const image = sampleImage('citrus', 96)
     const quantized = quantize(image, 32, 10, DEFAULT_BIAS, 11n)
@@ -143,6 +285,12 @@ describe('constructive solvable generation', () => {
     expect(channelAccountingHolds(generated.layout.channels, quantized.colorCounts)).toBe(true)
     expect(generated.layout.channels).toHaveLength(4)
     expect(generated.verification.winningOrdersFound).toBeGreaterThanOrEqual(1)
+    const cap = maxStackSize(32)
+    for (const channel of generated.layout.channels) {
+      for (const stack of channel) {
+        expect(stack.count).toBeLessThanOrEqual(cap)
+      }
+    }
     const order = generated.verification.winningOrders[0]
     if (order) {
       const engine = RulesEngine.fromLayout(
@@ -158,6 +306,31 @@ describe('constructive solvable generation', () => {
     } else {
       expect(generated.layout.winningOrdersFound).toBeGreaterThanOrEqual(1)
     }
+  })
+})
+
+describe('adaptive ant dispatch pacing', () => {
+  it('uses a gentler interval for short stacks and ramps larger stacks smoothly', () => {
+    const short = computeDispatchIntervalMs(10, 1)
+    const medium = computeDispatchIntervalMs(22, 1)
+    const large = computeDispatchIntervalMs(40, 1)
+    expect(short).toBeGreaterThanOrEqual(260)
+    expect(short).toBeLessThanOrEqual(340)
+    expect(medium).toBeGreaterThanOrEqual(170)
+    expect(medium).toBeLessThanOrEqual(240)
+    expect(large).toBeGreaterThanOrEqual(95)
+    expect(large).toBeLessThanOrEqual(150)
+    expect(short).toBeGreaterThan(medium)
+    expect(medium).toBeGreaterThan(large)
+    expect(computeDispatchIntervalMs(15, 1)).toBeGreaterThan(computeDispatchIntervalMs(16, 1))
+    expect(computeDispatchIntervalMs(30, 1)).toBeGreaterThan(computeDispatchIntervalMs(31, 1))
+  })
+
+  it('raises the in-flight cap as remaining stack size grows', () => {
+    expect(computeMaxInFlight(10)).toBeLessThan(computeMaxInFlight(22))
+    expect(computeMaxInFlight(22)).toBeLessThan(computeMaxInFlight(40))
+    expect(computeMaxInFlight(8)).toBeGreaterThanOrEqual(2)
+    expect(computeMaxInFlight(40)).toBeGreaterThanOrEqual(8)
   })
 })
 
