@@ -10,6 +10,14 @@ import {
   type GameplayClock,
 } from '../core/clock'
 import { generateLayout } from '../core/generator'
+import {
+  ANT_TRIP_DURATION_MS,
+  ANT_TRIP_DURATION_JITTER_MS,
+  LOOKAHEAD_STACKS,
+  antPickupDelayMs,
+  computeDispatchIntervalMs,
+  computeMaxInFlight,
+} from '../core/pacing'
 import { extraSlotRemaining, magnetRemaining, RulesEngine, shuffleRemaining } from '../core/rules'
 import {
   formatMmss,
@@ -138,27 +146,70 @@ export function Game({ puzzle, settings, reuseSeed, onBack, onSettingsChange, on
     setAntsInFlight(true)
     try {
       while (engineRef.current) {
-        const next = new RulesEngine(engineRef.current.state, true)
-        const preview = new RulesEngine(next.state, true)
-        const events = preview.collectOneWave(false)
+        const current = engineRef.current
+        const flyingBySlot = current.state.slots.map((_, index) =>
+          current.state.inFlight.filter((trip) => trip.slot === index).length,
+        )
+        const limits = current.state.slots.map((slot, index) => {
+          if (!slot || slot.remaining <= 0) return 0
+          if (!current.state.board.hasUnclaimedExposed(slot.stack.colorIndex)) return 0
+          return Math.max(0, computeMaxInFlight(slot.remaining + flyingBySlot[index]) - flyingBySlot[index])
+        })
+        const next = new RulesEngine(current.state, true)
+        const events = next.collectAntBatch(limits, false)
         const dispatched = events.find((event) => event.type === 'antsDispatched')
         if (!dispatched || dispatched.type !== 'antsDispatched' || dispatched.trips.length === 0) {
-          next.clearFinishedSlots()
-          publishEngine(next)
+          if (current.state.inFlight.length > 0) {
+            await sleep(antPickupDelayMs())
+            const pickup = new RulesEngine(engineRef.current.state, true)
+            const pickupEvents = pickup.completePickups()
+            publishEngine(pickup)
+            if (pickupEvents.some((event) => event.type === 'stackCleared')) {
+              playSound('clear', settings)
+              haptic('light', settings)
+            }
+            continue
+          }
+          const settled = new RulesEngine(current.state, true)
+          const cleared = settled.clearFinishedSlots()
+          publishEngine(settled)
+          if (cleared.length > 0) {
+            playSound('clear', settings)
+            haptic('light', settings)
+          }
           break
         }
+
         setTrips(dispatched.trips)
-        await new Promise((resolve) => window.setTimeout(resolve, 420))
-        publishEngine(preview)
-        await new Promise((resolve) => window.setTimeout(resolve, 520))
-        const settled = new RulesEngine(preview.state, true)
-        const cleared = settled.clearFinishedSlots()
-        publishEngine(settled)
-        if (cleared.length > 0) {
+        publishEngine(next)
+
+        const remainingDispatchable = next.state.slots
+          .filter(
+            (slot) =>
+              slot !== null && slot.remaining > 0 && next.state.board.hasUnclaimedExposed(slot.stack.colorIndex),
+          )
+          .map((slot) => slot!.remaining)
+        const paceRemaining =
+          remainingDispatchable.length > 0
+            ? Math.max(...remainingDispatchable)
+            : Math.max(1, ...next.state.inFlight.map((trip) => trip.slot).map((slot) => next.state.slots[slot]?.remaining ?? 1))
+        const interval = computeDispatchIntervalMs(
+          paceRemaining,
+          Math.max(1, remainingDispatchable.length || next.state.inFlight.length),
+        )
+        const pickupDelay = antPickupDelayMs()
+        await sleep(pickupDelay)
+        const afterPickup = new RulesEngine(engineRef.current.state, true)
+        for (const trip of dispatched.trips) afterPickup.completePickup(trip.id)
+        const pickupEvents = afterPickup.clearFinishedSlots()
+        publishEngine(afterPickup)
+        if (pickupEvents.length > 0) {
           playSound('clear', settings)
           haptic('light', settings)
         }
+        await sleep(Math.max(0, interval - pickupDelay))
       }
+      await sleep(ANT_TRIP_DURATION_MS + ANT_TRIP_DURATION_JITTER_MS - antPickupDelayMs())
     } finally {
       antsBusy.current = false
       setAntsInFlight(false)
@@ -227,7 +278,7 @@ export function Game({ puzzle, settings, reuseSeed, onBack, onSettingsChange, on
     }
   }
 
-  const useBooster = (kind: 'extra' | 'shuffle' | 'magnet') => {
+  const activateBooster = (kind: 'extra' | 'shuffle' | 'magnet') => {
     if (!engineRef.current || engineRef.current.outcome !== 'playing') return
     const next = new RulesEngine(engineRef.current.state, true)
     try {
@@ -270,7 +321,7 @@ export function Game({ puzzle, settings, reuseSeed, onBack, onSettingsChange, on
   const channels = engine.state.channels
 
   return (
-    <div className="screen">
+    <div className="screen game-screen">
       <div className="topbar">
         <button className="icon-btn" type="button" onClick={onBack} aria-label="Back">
           ‹
@@ -314,7 +365,7 @@ export function Game({ puzzle, settings, reuseSeed, onBack, onSettingsChange, on
             <div className="slot" key={`slot-${index}`}>
               {slot && (
                 <div
-                  className={`stack ${engine.state.board.hasExposed(slot.stack.colorIndex) ? '' : 'blocked'}`}
+                  className={`stack ${engine.state.board.hasUnclaimedExposed(slot.stack.colorIndex) || engine.state.inFlight.some((trip) => trip.slot === index) ? '' : 'blocked'}`}
                   style={{ background: cssRgb(puzzle.palette[slot.stack.colorIndex].srgb), width: '100%', height: '100%' }}
                 >
                   <span>🐜</span>
@@ -328,20 +379,25 @@ export function Game({ puzzle, settings, reuseSeed, onBack, onSettingsChange, on
         <div className="channels">
           {channels.map((channel, channelIndex) => (
             <div className="channel" key={`channel-${channelIndex}`}>
-              {channel.slice(0, 4).map((stack, stackIndex) => (
-                <button
-                  key={stack.id}
-                  type="button"
-                  className={`stack ${stackIndex === 0 ? 'front' : 'queued'}`}
-                  style={{ background: cssRgb(puzzle.palette[stack.colorIndex].srgb) }}
-                  disabled={stackIndex !== 0 || engine.outcome !== 'playing' || !engine.state.slots.some((slot) => slot === null)}
-                  onClick={() => selectChannel(channelIndex)}
-                >
-                  <span>🐜</span>
-                  {settings.colorBlindSymbols && <span>{colorBlindSymbol(stack.colorIndex)}</span>}
-                  <span className="count">{stack.count}</span>
-                </button>
-              ))}
+              <div className="channel-lane">
+                {channel.slice(0, LOOKAHEAD_STACKS).map((stack, stackIndex) => (
+                  <button
+                    key={stack.id}
+                    type="button"
+                    className={`stack ${stackIndex === 0 ? 'front' : 'queued'}`}
+                    style={{ background: cssRgb(puzzle.palette[stack.colorIndex].srgb) }}
+                    disabled={stackIndex !== 0 || engine.outcome !== 'playing' || !engine.state.slots.some((slot) => slot === null)}
+                    onClick={() => selectChannel(channelIndex)}
+                  >
+                    <span className="ant-icon" aria-hidden="true">
+                      🐜
+                    </span>
+                    {settings.colorBlindSymbols && <span>{colorBlindSymbol(stack.colorIndex)}</span>}
+                    <span className="count">{stack.count}</span>
+                  </button>
+                ))}
+              </div>
+              {channel.length > 0 && <span className="lane-count">{channel.length}</span>}
             </div>
           ))}
         </div>
@@ -350,30 +406,36 @@ export function Game({ puzzle, settings, reuseSeed, onBack, onSettingsChange, on
             className="booster"
             type="button"
             disabled={extraSlotRemaining(engine.state.boosters) === 0 || engine.outcome !== 'playing'}
-            onClick={() => useBooster('extra')}
+            onClick={() => activateBooster('extra')}
           >
             <span className="uses">{extraSlotRemaining(engine.state.boosters)}</span>
-            <span>▣</span>
+            <span className="booster-icon" aria-hidden="true">
+              ▣
+            </span>
             Extra Slot
           </button>
           <button
             className="booster"
             type="button"
             disabled={shuffleRemaining(engine.state.boosters) === 0 || engine.outcome !== 'playing'}
-            onClick={() => useBooster('shuffle')}
+            onClick={() => activateBooster('shuffle')}
           >
             <span className="uses">{shuffleRemaining(engine.state.boosters)}</span>
-            <span>⇄</span>
+            <span className="booster-icon" aria-hidden="true">
+              ⇄
+            </span>
             Shuffle
           </button>
           <button
             className="booster"
             type="button"
             disabled={magnetRemaining(engine.state.boosters) === 0 || engine.outcome !== 'playing'}
-            onClick={() => useBooster('magnet')}
+            onClick={() => activateBooster('magnet')}
           >
             <span className="uses">{magnetRemaining(engine.state.boosters)}</span>
-            <span>∪</span>
+            <span className="booster-icon" aria-hidden="true">
+              ∪
+            </span>
             Magnet
           </button>
         </div>
@@ -427,4 +489,8 @@ export function Game({ puzzle, settings, reuseSeed, onBack, onSettingsChange, on
       )}
     </div>
   )
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms))
 }

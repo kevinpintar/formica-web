@@ -1,5 +1,5 @@
 import { displayScore, rateDifficulty } from './difficulty'
-import { partitionStacks } from './partition'
+import { maxStackSize, partitionStacks } from './partition'
 import { mixHash, SeededGenerator, seedToString } from './rng'
 import {
   accountingHolds,
@@ -254,7 +254,7 @@ function conservativeLayout(
     if (count <= 0) return
     let left = count
     while (left > 0) {
-      const size = Math.min(left, Math.max(8, Math.floor(grid.size / 2)))
+      const size = Math.min(left, maxStackSize(grid.size))
       stacks.push({ id, colorIndex: color, count: size })
       id += 1
       left -= size

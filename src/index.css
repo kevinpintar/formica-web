@@ -57,10 +57,10 @@ button {
   display: flex;
   flex-direction: column;
   padding:
-    max(8px, env(safe-area-inset-top))
-    max(12px, env(safe-area-inset-right))
-    max(8px, env(safe-area-inset-bottom))
-    max(12px, env(safe-area-inset-left));
+    max(6px, env(safe-area-inset-top))
+    max(10px, env(safe-area-inset-right))
+    max(14px, calc(env(safe-area-inset-bottom) + 10px))
+    max(10px, env(safe-area-inset-left));
   overflow: hidden;
 }
 
@@ -248,12 +248,30 @@ button {
   color: #e0a23a;
 }
 
+.game-screen .board-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.game-screen .picture-frame {
+  width: min(100%, calc(100dvh - 430px));
+}
+
+.game-screen .topbar {
+  min-height: 34px;
+}
+
+.game-screen .topbar h1 {
+  font-size: 1.05rem;
+}
+
 .hud {
   display: grid;
   grid-template-columns: auto 1fr auto;
   align-items: center;
   gap: 8px;
-  margin: 4px 0 8px;
+  margin: 2px 0 6px;
 }
 
 .timer {
@@ -295,9 +313,9 @@ button {
 
 .picture-frame {
   background: linear-gradient(180deg, #6a4124, #4a2b16);
-  border-radius: 22px;
-  padding: 11px 11px 13px;
-  box-shadow: 0 10px 18px rgba(58, 36, 24, 0.22);
+  border-radius: 18px;
+  padding: 8px 8px 9px;
+  box-shadow: 0 8px 14px rgba(58, 36, 24, 0.2);
 }
 
 .picture-frame canvas {
@@ -312,12 +330,12 @@ button {
   display: flex;
   justify-content: center;
   margin-top: -2px;
-  height: 28px;
+  height: 20px;
 }
 
 .lair-hole {
-  width: 34px;
-  height: 22px;
+  width: 30px;
+  height: 18px;
   border-radius: 50%;
   background:
     radial-gradient(circle at 50% 40%, #3a2418 0 28%, #120b08 62%, #6b4a32 78%, #c4a27a 100%);
@@ -335,11 +353,11 @@ button {
 .slots {
   display: grid;
   grid-template-columns: repeat(5, 1fr);
-  gap: 6px;
+  gap: 5px;
   background: #f3e6d0;
-  border-radius: 16px;
-  padding: 7px;
-  margin-top: 4px;
+  border-radius: 12px;
+  padding: 5px;
+  margin-top: 2px;
   box-shadow: inset 0 2px 6px rgba(90, 52, 28, 0.12);
 }
 
@@ -350,15 +368,21 @@ button {
 .slot,
 .stack,
 .channel {
-  border-radius: 12px;
+  border-radius: 9px;
 }
 
 .slot {
-  min-height: 46px;
+  min-height: 32px;
   background: #e7d3b0;
   box-shadow: inset 0 2px 5px rgba(90, 52, 28, 0.16);
   display: grid;
   place-items: center;
+}
+
+.slot .stack {
+  min-height: 32px;
+  border-radius: 8px;
+  font-size: 0.78rem;
 }
 
 .channels {
@@ -366,41 +390,79 @@ button {
   min-height: 0;
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 7px;
-  margin-top: 8px;
+  gap: 6px;
+  margin-top: 6px;
 }
 
 .channel {
+  position: relative;
   background: #ead9bb;
   box-shadow: inset 0 2px 6px rgba(90, 52, 28, 0.12);
-  padding: 6px 5px;
+  padding: 4px 4px 16px;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  min-height: 0;
   overflow: hidden;
+}
+
+.channel-lane {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-height: 0;
+  overflow: auto;
+  mask-image: linear-gradient(180deg, #000 0 94%, transparent 100%);
+}
+
+.lane-count {
+  position: absolute;
+  left: 50%;
+  bottom: 2px;
+  transform: translateX(-50%);
+  min-width: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(90, 52, 28, 0.16);
+  color: var(--muted);
+  font-size: 0.62rem;
+  font-weight: 800;
+  line-height: 14px;
+  text-align: center;
 }
 
 .stack {
   border: 0;
-  min-height: 34px;
+  min-height: 22px;
   color: #fff;
   font-weight: 800;
+  font-size: 0.74rem;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 3px;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.35),
     inset 0 -2px 0 rgba(0, 0, 0, 0.16);
   text-shadow: 0 1px 1px rgba(0, 0, 0, 0.28);
 }
 
+.stack .ant-icon {
+  font-size: 0.72rem;
+  line-height: 1;
+}
+
 .stack.queued {
-  opacity: 0.96;
+  opacity: 0.94;
+  filter: saturate(0.96);
 }
 
 .stack.front {
-  min-height: 40px;
+  min-height: 26px;
+  border: 1.5px solid rgba(255, 248, 238, 0.88);
+  box-shadow:
+    0 2px 6px rgba(58, 36, 24, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.45),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.16);
 }
 
 .stack.blocked {
@@ -414,25 +476,32 @@ button {
 .boosters {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-  margin-top: 8px;
+  gap: 6px;
+  margin-top: 6px;
 }
 
 .booster {
   position: relative;
   border: 0;
   background: var(--paper);
-  border-radius: 16px;
-  min-height: 58px;
-  box-shadow: 0 6px 12px var(--shadow);
+  border-radius: 999px;
+  min-height: 40px;
+  height: 40px;
+  box-shadow: 0 3px 8px var(--shadow);
   color: var(--ink);
   font-weight: 700;
-  font-size: 0.78rem;
+  font-size: 0.72rem;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
   justify-content: center;
-  gap: 2px;
+  gap: 5px;
+  padding: 0 8px;
+}
+
+.booster-icon {
+  font-size: 0.86rem;
+  line-height: 1;
 }
 
 .booster:disabled {
@@ -441,14 +510,14 @@ button {
 
 .booster .uses {
   position: absolute;
-  top: -6px;
-  right: 8px;
-  width: 18px;
-  height: 18px;
+  top: -5px;
+  right: 6px;
+  width: 15px;
+  height: 15px;
   border-radius: 50%;
   background: #e23b3b;
   color: white;
-  font-size: 0.7rem;
+  font-size: 0.62rem;
   display: grid;
   place-items: center;
 }
