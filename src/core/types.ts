@@ -178,7 +178,8 @@ export interface SavedPuzzle {
   gridSize: number
   hueCount: number
   bias: BiasSettings
-  biasSlider: number
+  biasSlider?: number
+  backgroundPattern?: 'none' | 'stripes' | 'checker' | 'bands' | 'mosaic'
   palette: PaletteColor[]
   grid: QuantizedGrid
   colorCounts: number[]

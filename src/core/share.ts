@@ -133,6 +133,7 @@ export async function importShareBundle(file: File): Promise<SavedPuzzle> {
     hueCount,
     bias: parsed.config.bias ?? DEFAULT_BIAS,
     biasSlider: 0.5,
+    backgroundPattern: 'none',
     palette,
     grid,
     colorCounts,

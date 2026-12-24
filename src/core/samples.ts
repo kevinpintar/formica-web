@@ -10,6 +10,7 @@ export const SAMPLE_PICTURES: SamplePicture[] = [
   { id: 'citrus', title: 'Citrus Market', subtitle: 'Fruit stalls in late afternoon' },
   { id: 'sunflower', title: 'Sunflower Sky', subtitle: 'Gold petals, blue sky, soft clouds' },
   { id: 'mountain', title: 'Mountain Lake', subtitle: 'Still water under pine ridges' },
+  { id: 'night-emblem', title: 'Night Emblem', subtitle: 'A floating charm on solid black' },
 ]
 
 export const SAMPLE_SOURCE_RESOLUTION = 256
@@ -20,6 +21,8 @@ export function sampleImage(id: string, size = SAMPLE_SOURCE_RESOLUTION): RGBIma
       return sunflowerSky(size)
     case 'mountain':
       return mountainLake(size)
+    case 'night-emblem':
+      return nightEmblem(size)
     default:
       return citrusMarket(size)
   }
@@ -113,6 +116,31 @@ function mountainLake(size: number): RGBImage {
     if (Math.abs(u - 0.12) < 0.03 && v > 0.7) color = { r: 0.18, g: 0.36, b: 0.16 }
     if (Math.abs(u - 0.88) < 0.035 && v > 0.68) color = { r: 0.16, g: 0.32, b: 0.14 }
     color = blob(color, u, v, 0.2, 0.86, 0.08, 0.04, { r: 0.42, g: 0.4, b: 0.36 })
+    return color
+  })
+}
+
+function nightEmblem(size: number): RGBImage {
+  const black = { r: 0, g: 0, b: 0 }
+  const cream = { r: 0.97, g: 0.93, b: 0.82 }
+  const coral = { r: 0.93, g: 0.4, b: 0.36 }
+  const teal = { r: 0.2, g: 0.66, b: 0.68 }
+  const gold = { r: 0.96, g: 0.76, b: 0.2 }
+  return render(size, (x, y, n) => {
+    const u = x / (n - 1)
+    const v = y / (n - 1)
+    let color = black
+    color = blob(color, u, v, 0.5, 0.54, 0.27, 0.22, cream)
+    color = blob(color, u, v, 0.34, 0.5, 0.13, 0.12, cream)
+    color = blob(color, u, v, 0.66, 0.5, 0.13, 0.12, cream)
+    color = blob(color, u, v, 0.5, 0.4, 0.16, 0.13, cream)
+    color = blob(color, u, v, 0.5, 0.56, 0.16, 0.13, coral)
+    color = blob(color, u, v, 0.5, 0.56, 0.08, 0.07, teal)
+    color = blob(color, u, v, 0.5, 0.3, 0.045, 0.045, gold)
+    if (Math.abs(u - 0.5) < 0.012 && v > 0.22 && v < 0.3) color = gold
+    color = blob(color, u, v, 0.43, 0.5, 0.028, 0.034, black)
+    color = blob(color, u, v, 0.57, 0.5, 0.028, 0.034, black)
+    color = blob(color, u, v, 0.5, 0.62, 0.05, 0.018, { r: 0.72, g: 0.28, b: 0.3 })
     return color
   })
 }
