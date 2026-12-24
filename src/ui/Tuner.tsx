@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { displayScore, estimatePreviewDifficulty } from '../core/difficulty'
+import { analyzeColorAccessibility, displayScore, estimatePreviewDifficulty } from '../core/difficulty'
 import { rgbFromDataUrl } from '../core/photo'
 import { quantize } from '../core/quantizer'
 import {
@@ -61,9 +61,14 @@ export function Tuner({ puzzle, onBack, onSave }: TunerProps) {
   }, [result])
 
   const difficulty = useMemo(() => {
-    if (!result) return estimatePreviewDifficulty(puzzle.palette, gridSize, hueCount)
-    return estimatePreviewDifficulty(result.palette, gridSize, hueCount)
-  }, [result, puzzle.palette, gridSize, hueCount])
+    if (!result) return estimatePreviewDifficulty(puzzle.palette, gridSize, hueCount, puzzle.grid)
+    return estimatePreviewDifficulty(result.palette, gridSize, hueCount, result.grid)
+  }, [result, puzzle.palette, puzzle.grid, gridSize, hueCount])
+
+  const accessibility = useMemo(() => {
+    if (!result) return analyzeColorAccessibility(puzzle.grid, puzzle.palette.length)
+    return analyzeColorAccessibility(result.grid, result.palette.length)
+  }, [result, puzzle.grid, puzzle.palette.length])
 
   const commit = (play: boolean) => {
     if (!result) return
@@ -100,6 +105,9 @@ export function Tuner({ puzzle, onBack, onSave }: TunerProps) {
           <span className={`badge ${difficulty.band.toLowerCase()}`}>{difficulty.band}</span>
           <span>Score {displayScore(difficulty.score)}</span>
         </div>
+        <p className="tuner-hint">
+          Accessibility {Math.round(accessibility.accessibility * 100)} · Buried layers {accessibility.buriedLayers}
+        </p>
         <div className="control-block">
           <div className="control-head">
             <span>Grid resolution</span>

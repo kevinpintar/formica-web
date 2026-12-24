@@ -1,4 +1,5 @@
 import { PictureBoard } from './board'
+import { picturePixelCount } from './reachability'
 import { mixHash, SeededGenerator } from './rng'
 import {
   BASE_SLOT_COUNT,
@@ -90,7 +91,7 @@ export function remainingPixels(state: GameState): number {
 }
 
 export function totalPixels(state: GameState): number {
-  return state.board.size * state.board.size
+  return picturePixelCount(state.board.size)
 }
 
 export function occupiedSlotCount(state: GameState): number {

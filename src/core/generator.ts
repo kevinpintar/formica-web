@@ -61,7 +61,7 @@ export function generateLayout(
     lastVerification = verification
     if ((verification.accepted || verification.winningOrdersFound >= 1) && channelAccountingHolds(channels, counts)) {
       if (verification.winningOrdersFound >= 3 || verification.accepted || attempt >= 5) {
-        return finish(configID, seed, channels, palette, verification, stacks.length)
+        return finish(configID, seed, channels, palette, verification, stacks.length, grid)
       }
     }
   }
@@ -77,7 +77,7 @@ export function generateLayout(
       verification = verifyLayout(grid, palette.length, channels, fallbackSeed, 3)
     }
     if (verification.winningOrdersFound >= 1 && channelAccountingHolds(channels, counts)) {
-      return finish(configID, seed, channels, palette, verification, stacks.length)
+      return finish(configID, seed, channels, palette, verification, stacks.length, grid)
     }
     const witnessOrder = recoverWitnessOrder(grid, palette.length, channels, ordered)
     if (witnessOrder) {
@@ -87,7 +87,7 @@ export function generateLayout(
         winningOrders: [{ channels: witnessOrder }],
         winningOrdersFound: Math.max(1, verification.winningOrdersFound),
       }
-      return finish(configID, seed, channels, palette, verification, stacks.length)
+      return finish(configID, seed, channels, palette, verification, stacks.length, grid)
     }
   }
 
@@ -104,8 +104,9 @@ function finish(
   palette: PaletteColor[],
   verification: VerificationResult,
   stackCount: number,
+  grid: QuantizedGrid,
 ): GenerationOutput {
-  const difficulty = rateDifficulty(palette, verification, stackCount)
+  const difficulty = rateDifficulty(palette, verification, stackCount, grid)
   return {
     layout: {
       id: `${configID}-${seedToString(seed)}`,
@@ -264,7 +265,7 @@ function conservativeLayout(
   const channels = dealRoundRobin(ordered)
   const verification = verifyLayout(grid, palette.length, channels, seed, 1)
   if (!channelAccountingHolds(channels, counts)) return null
-  return finish(configID, seed, channels, palette, { ...verification, winningOrdersFound: Math.max(1, verification.winningOrdersFound) }, stacks.length)
+  return finish(configID, seed, channels, palette, { ...verification, winningOrdersFound: Math.max(1, verification.winningOrdersFound) }, stacks.length, grid)
 }
 
 export function previewDifficultyScore(score: number): number {

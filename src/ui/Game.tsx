@@ -127,8 +127,8 @@ export function Game({ puzzle, settings, reuseSeed, onBack, onSettingsChange, on
         ? clock.accumulated
         : elapsedSeconds(clock, now)
       : elapsedSeconds(clock, now)
-  const remaining = engine?.state.board.remainingCount ?? puzzle.grid.size * puzzle.grid.size
-  const total = puzzle.grid.size * puzzle.grid.size
+  const remaining = engine?.state.board.remainingCount ?? puzzle.grid.cells.length
+  const total = puzzle.grid.cells.length
   const score = scoreToBeat(puzzle.stats, total)
 
   const publishEngine = (next: RulesEngine) => {
