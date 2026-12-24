@@ -1,3 +1,4 @@
+import { biasSliderFromBias, resolvePuzzleBias } from './bias'
 import { imageToCanvas, sampleImage } from './samples'
 import { quantize } from './quantizer'
 import { decodeStats } from './scoring'
@@ -7,7 +8,6 @@ import {
   DEFAULT_HUE_COUNT,
   DEFAULT_SETTINGS,
   FORMICA_VERSION,
-  biasFromSlider,
   emptyStats,
   newId,
   type AppSettings,
@@ -39,6 +39,9 @@ export function loadLibrary(): SavedPuzzle[] {
     const parsed = JSON.parse(raw) as SavedPuzzle[]
     return parsed.map((puzzle) => ({
       ...puzzle,
+      bias: resolvePuzzleBias(puzzle),
+      biasSlider: puzzle.biasSlider ?? biasSliderFromBias(resolvePuzzleBias(puzzle)),
+      backgroundPattern: puzzle.backgroundPattern ?? 'none',
       stats: decodeStats(puzzle.stats),
       userRating: puzzle.userRating ?? null,
       imported: Boolean(puzzle.imported),
@@ -54,18 +57,27 @@ export function saveLibrary(puzzles: SavedPuzzle[]): void {
 
 export function ensureSampleLibrary(): SavedPuzzle[] {
   const existing = loadLibrary()
-  if (existing.length > 0) return existing
-  const samples = SAMPLE_PICTURES.map((sample) => createSamplePuzzle(sample.id, sample.title))
-  saveLibrary(samples)
-  return samples
+  if (existing.length === 0) {
+    const samples = SAMPLE_PICTURES.map((sample) => createSamplePuzzle(sample.id, sample.title))
+    saveLibrary(samples)
+    return samples
+  }
+  const emblem = SAMPLE_PICTURES.find((sample) => sample.id === 'night-emblem')
+  if (emblem && !existing.some((puzzle) => puzzle.sampleId === emblem.id)) {
+    const next = [createSamplePuzzle(emblem.id, emblem.title), ...existing]
+    saveLibrary(next)
+    return next
+  }
+  return existing
 }
 
 export function createSamplePuzzle(sampleId: string, title: string): SavedPuzzle {
   const image = sampleImage(sampleId)
   const canvas = imageToCanvas(image)
-  const photoDataUrl = canvas.toDataURL('image/jpeg', 0.86)
-  const biasSlider = 0.5
-  const bias = biasFromSlider(biasSlider)
+  const photoDataUrl =
+    sampleId === 'night-emblem' ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', 0.86)
+  const bias = { ...DEFAULT_BIAS }
+  const biasSlider = biasSliderFromBias(bias)
   const quantized = quantize(image, DEFAULT_GRID_SIZE, DEFAULT_HUE_COUNT, bias)
   const now = new Date().toISOString()
   return {
@@ -79,8 +91,9 @@ export function createSamplePuzzle(sampleId: string, title: string): SavedPuzzle
     crop: { x: 0.5, y: 0.5, size: 1 },
     gridSize: DEFAULT_GRID_SIZE,
     hueCount: DEFAULT_HUE_COUNT,
-    bias: bias ?? DEFAULT_BIAS,
+    bias,
     biasSlider,
+    backgroundPattern: 'none',
     palette: quantized.palette,
     grid: quantized.grid,
     colorCounts: quantized.colorCounts,

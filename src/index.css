@@ -523,6 +523,7 @@ button {
 }
 
 .preview-frame {
+  position: relative;
   background: linear-gradient(180deg, #6a4124, #4a2b16);
   border-radius: 22px;
   padding: 12px;
@@ -535,6 +536,34 @@ button {
   display: block;
   image-rendering: pixelated;
   border-radius: 8px;
+}
+
+.tuner-scroll .preview-frame {
+  max-width: 292px;
+  margin: 0 auto;
+}
+
+.preview-frame canvas.is-original {
+  image-rendering: auto;
+}
+
+.compare-btn {
+  position: absolute;
+  right: 20px;
+  bottom: 20px;
+  border: 0;
+  border-radius: 999px;
+  padding: 7px 12px;
+  background: rgba(251, 247, 238, 0.92);
+  color: var(--ink);
+  font-weight: 800;
+  font-size: 0.75rem;
+  box-shadow: 0 4px 10px rgba(26, 16, 12, 0.28);
+}
+
+.compare-btn.on {
+  background: var(--wood);
+  color: #fff8ee;
 }
 
 .tuner-meta {
@@ -584,6 +613,82 @@ button {
 .grid-pills button.on {
   background: var(--wood);
   color: #fff8ee;
+}
+
+.background-card {
+  background: var(--paper);
+  border-radius: 16px;
+  padding: 10px 12px 12px;
+  margin: 0 0 12px;
+  box-shadow: 0 6px 14px var(--shadow);
+}
+
+.background-note {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.pattern-pills,
+.bias-presets {
+  display: grid;
+  gap: 6px;
+}
+
+.pattern-pills {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.bias-presets {
+  grid-template-columns: 1fr 1fr;
+}
+
+.pattern-pills button,
+.bias-presets button,
+.fine-tune-toggle {
+  border: 0;
+  border-radius: 999px;
+  padding: 8px 6px;
+  background: #efe4d0;
+  font-weight: 750;
+  font-size: 0.74rem;
+}
+
+.pattern-pills button.on,
+.bias-presets button.on {
+  background: var(--wood);
+  color: #fff8ee;
+}
+
+.preset-caption {
+  margin: 8px 0 8px;
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.fine-tune-toggle {
+  width: 100%;
+  margin-bottom: 8px;
+}
+
+.fine-tune {
+  background: #f4ead8;
+  border-radius: 14px;
+  padding: 10px 10px 4px;
+}
+
+.fine-tune .control-head {
+  margin-bottom: 4px;
+  font-size: 0.82rem;
+}
+
+.fine-tune input[type='range'] {
+  margin-bottom: 10px;
 }
 
 input[type='range'] {

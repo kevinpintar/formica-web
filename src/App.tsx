@@ -5,10 +5,10 @@ import { exportShareBundle, importShareBundle } from './core/share'
 import { ensureSampleLibrary, loadSettings, saveSettings, upsertPuzzle } from './core/storage'
 import { clampRating } from './core/scoring'
 import {
+  DEFAULT_BIAS,
   DEFAULT_GRID_SIZE,
   DEFAULT_HUE_COUNT,
   FORMICA_VERSION,
-  biasFromSlider,
   emptyStats,
   newId,
   type AppSettings,
@@ -70,8 +70,8 @@ export default function App() {
   const finishCrop = async (src: string, title: string, crop: { panX: number; panY: number; zoom: number }) => {
     const image = await rgbFromDataUrl(src)
     const cropped = cropSquare(image, crop.panX, crop.panY, crop.zoom)
-    const biasSlider = 0.5
-    const quantized = quantize(cropped.cropped, DEFAULT_GRID_SIZE, DEFAULT_HUE_COUNT, biasFromSlider(biasSlider))
+    const bias = { ...DEFAULT_BIAS }
+    const quantized = quantize(cropped.cropped, DEFAULT_GRID_SIZE, DEFAULT_HUE_COUNT, bias)
     const now = new Date().toISOString()
     const puzzle: SavedPuzzle = {
       id: newId(),
@@ -84,8 +84,9 @@ export default function App() {
       crop: { x: crop.panX, y: crop.panY, size: 1 / crop.zoom },
       gridSize: DEFAULT_GRID_SIZE,
       hueCount: DEFAULT_HUE_COUNT,
-      bias: biasFromSlider(biasSlider),
-      biasSlider,
+      bias,
+      biasSlider: 0.5,
+      backgroundPattern: 'none',
       palette: quantized.palette,
       grid: quantized.grid,
       colorCounts: quantized.colorCounts,

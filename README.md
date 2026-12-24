@@ -8,9 +8,9 @@ This web playable mirrors the mechanics of the native iOS/iPadOS game [`kevinpin
 
 ## Play
 
-- Three sample pictures are ready immediately: **Citrus Market**, **Sunflower Sky**, and **Mountain Lake**.
+- Four sample pictures are ready immediately: **Citrus Market**, **Sunflower Sky**, **Mountain Lake**, and **Night Emblem**.
 - **Upload Photo** opens the device photo library (`image/*`), including iPhone Photos.
-- Crop with square pan-and-zoom, then tune grid size, hue count, and bias in the Palette Tuner.
+- Crop with square pan-and-zoom, then tune grid size, hue count, and look presets in the Palette Tuner. Night Emblem shows solid-background detection and palette-derived background patterns.
 - Progress, ratings, settings, and saved pictures stay in `localStorage`. There is no backend and no API keys.
 
 ## Develop
