@@ -178,7 +178,7 @@ function selectPatternHues(grid: QuantizedGrid, palette: PaletteColor[], bgInfo:
       return
     }
     const minDist = Math.min(...picked.map((other) => deltaE(palette[index].oklab, palette[other].oklab)))
-    if (minDist >= 0.045 || picked.length < 2) picked.push(index)
+    if (minDist >= 0.045) picked.push(index)
   }
 
   // Keep the original background hue in the mix so the pattern still feels native.

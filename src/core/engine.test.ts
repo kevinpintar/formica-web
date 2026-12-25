@@ -51,6 +51,36 @@ describe('Oklab quantization', () => {
     expect(blue.b).toBeLessThan(0)
   })
 
+  it('merges near-duplicate dark hues so visually identical blacks share one palette index', () => {
+    const size = 32
+    const pixels = []
+    for (let y = 0; y < size; y += 1) {
+      for (let x = 0; x < size; x += 1) {
+        const n = ((x * 13 + y * 7) % 5) / 255
+        if (x > 10 && x < 22 && y > 10 && y < 22) {
+          pixels.push({ r: 0.72, g: 0.2, b: 0.18 })
+        } else {
+          pixels.push({ r: 0.012 + n, g: 0.01 + n * 0.5, b: 0.008 })
+        }
+      }
+    }
+    const result = quantize({ width: size, height: size, pixels }, 32, 12, DEFAULT_BIAS, 4n)
+    const dark = result.palette
+      .map((color, index) => ({ color, index }))
+      .filter((entry) => entry.color.oklab.L < 0.2)
+    expect(dark.length).toBeGreaterThan(0)
+    for (let i = 0; i < dark.length; i += 1) {
+      for (let j = i + 1; j < dark.length; j += 1) {
+        const dL = dark[i].color.oklab.L - dark[j].color.oklab.L
+        const da = dark[i].color.oklab.a - dark[j].color.oklab.a
+        const db = dark[i].color.oklab.b - dark[j].color.oklab.b
+        expect(Math.sqrt(dL * dL + da * da + db * db)).toBeGreaterThanOrEqual(0.02)
+      }
+    }
+    expect(result.colorCounts.reduce((sum, n) => sum + n, 0)).toBe(size * size)
+    expect(accountingHolds(result.grid, result.colorCounts)).toBe(true)
+  })
+
   it('quantizes a fixture to a stable palette with exact full-grid counts and no dithering', () => {
     const image = checkerImage(32)
     const first = quantize(image, 32, 8, DEFAULT_BIAS, 42n)

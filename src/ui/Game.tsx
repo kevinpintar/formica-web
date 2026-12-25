@@ -18,6 +18,7 @@ import {
   computeDispatchIntervalMs,
   computeMaxInFlight,
 } from '../core/pacing'
+import { buildDebugSnapshot, type DebugSnapshot } from '../core/debugSnapshot'
 import { extraSlotRemaining, magnetRemaining, RulesEngine, shuffleRemaining } from '../core/rules'
 import {
   formatMmss,
@@ -34,6 +35,7 @@ import { cssRgb } from '../core/types'
 import { haptic, playSound } from '../feedback'
 import { BoardCanvas } from './BoardCanvas'
 import { SettingsModal } from './SettingsModal'
+import { SnapshotModal } from './SnapshotModal'
 import { Stars } from './Stars'
 
 interface GameProps {
@@ -54,6 +56,7 @@ export function Game({ puzzle, settings, reuseSeed, onBack, onSettingsChange, on
   const [trips, setTrips] = useState<AntTrip[]>([])
   const [revision, setRevision] = useState(0)
   const [showSettings, setShowSettings] = useState(false)
+  const [snapshot, setSnapshot] = useState<DebugSnapshot | null>(null)
   const [outcome, setOutcome] = useState<RunScoreOutcome | null>(null)
   const [band, setBand] = useState('Medium')
   const recorded = useRef(false)
@@ -69,6 +72,7 @@ export function Game({ puzzle, settings, reuseSeed, onBack, onSettingsChange, on
       setPreparing(true)
       recorded.current = false
       setOutcome(null)
+      setSnapshot(null)
       setTrips([])
       setClock(resetClock())
       window.setTimeout(() => {
@@ -117,12 +121,14 @@ export function Game({ puzzle, settings, reuseSeed, onBack, onSettingsChange, on
     return () => document.removeEventListener('visibilitychange', onVis)
   }, [])
 
+  const overlayOpen = showSettings || snapshot !== null
+
   useEffect(() => {
-    setClock((current) => (showSettings ? pauseClock(current, Date.now()) : resumeClock(current, Date.now())))
-  }, [showSettings])
+    setClock((current) => (overlayOpen ? pauseClock(current, Date.now()) : resumeClock(current, Date.now())))
+  }, [overlayOpen])
 
   const elapsed =
-    clock.isPaused || clock.isFrozen || showSettings
+    clock.isPaused || clock.isFrozen || overlayOpen
       ? clock.isPaused || clock.isFrozen
         ? clock.accumulated
         : elapsedSeconds(clock, now)
@@ -297,9 +303,22 @@ export function Game({ puzzle, settings, reuseSeed, onBack, onSettingsChange, on
       }
       playSound('boost', settings)
       haptic('medium', settings)
+      void runAntWaves()
     } catch {
       // Booster unavailable.
     }
+  }
+
+  const captureSnapshot = () => {
+    if (!engineRef.current) return
+    setSnapshot(
+      buildDebugSnapshot({
+        puzzle: puzzleRef.current,
+        engine: engineRef.current,
+        seed: layoutSeed,
+        elapsedSeconds: elapsedSeconds(clock, Date.now()),
+      }),
+    )
   }
 
   if (preparing || !engine) {
@@ -328,6 +347,9 @@ export function Game({ puzzle, settings, reuseSeed, onBack, onSettingsChange, on
         </button>
         <h1>{puzzle.title}</h1>
         <div className="topbar-actions">
+          <button className="icon-btn sand" type="button" onClick={captureSnapshot} aria-label="Snapshot game state">
+            ⎘
+          </button>
           <button className="icon-btn sand" type="button" onClick={() => setShowSettings(true)} aria-label="Settings">
             ⚙
           </button>
@@ -440,6 +462,7 @@ export function Game({ puzzle, settings, reuseSeed, onBack, onSettingsChange, on
           </button>
         </div>
       </div>
+      {snapshot && <SnapshotModal snapshot={snapshot} onClose={() => setSnapshot(null)} />}
       {showSettings && (
         <SettingsModal
           settings={settings}

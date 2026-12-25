@@ -264,6 +264,15 @@ button {
 
 .game-screen .topbar h1 {
   font-size: 1.05rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.game-screen .topbar-actions .icon-btn {
+  width: 32px;
+  height: 32px;
+  font-size: 0.95rem;
 }
 
 .hud {
@@ -753,6 +762,77 @@ input[type='range'] {
   flex-direction: column;
   gap: 8px;
   margin-top: 12px;
+}
+
+.snapshot-modal {
+  width: min(372px, 100%);
+  max-height: min(78dvh, 640px);
+  overflow: auto;
+}
+
+.snapshot-diagnostics {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0 12px;
+}
+
+.snapshot-diagnostics h3 {
+  margin: 0;
+  font-size: 0.92rem;
+}
+
+.snapshot-slot {
+  display: grid;
+  grid-template-columns: 22px 1fr;
+  gap: 8px;
+  align-items: start;
+  background: #f4ead8;
+  border-radius: 12px;
+  padding: 8px;
+}
+
+.snapshot-slot strong,
+.snapshot-slot span {
+  display: block;
+}
+
+.snapshot-slot span {
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.snapshot-swatch {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  box-shadow: inset 0 0 0 1px rgba(58, 36, 24, 0.18);
+}
+
+.snapshot-ready {
+  color: var(--moss) !important;
+}
+
+.snapshot-wait {
+  color: var(--terracotta) !important;
+}
+
+.snapshot-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 6px;
+}
+
+.snapshot-actions .primary,
+.snapshot-actions .secondary,
+.snapshot-close {
+  width: 100%;
+  padding: 10px 8px;
+}
+
+.snapshot-close {
+  margin-top: 8px;
 }
 
 .record-pill {
