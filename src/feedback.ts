@@ -27,7 +27,7 @@ function tone(freq: number, duration: number, type: OscillatorType, gainValue: n
   osc.stop(start + duration + 0.02)
 }
 
-export function playSound(kind: 'pick' | 'clear' | 'win' | 'loss' | 'boost', settings: AppSettings) {
+export function playSound(kind: 'pick' | 'clear' | 'win' | 'loss' | 'boost' | 'turbo', settings: AppSettings) {
   if (!settings.soundEnabled) return
   const ctx = context()
   if (!ctx) return
@@ -35,6 +35,10 @@ export function playSound(kind: 'pick' | 'clear' | 'win' | 'loss' | 'boost', set
   if (kind === 'pick') tone(520, 0.08, 'triangle', 0.05)
   if (kind === 'clear') tone(740, 0.1, 'sine', 0.04)
   if (kind === 'boost') tone(420, 0.12, 'square', 0.03)
+  if (kind === 'turbo') {
+    tone(659, 0.09, 'triangle', 0.035, 0)
+    tone(880, 0.12, 'sine', 0.03, 0.07)
+  }
   if (kind === 'win') {
     tone(523, 0.12, 'triangle', 0.05, 0)
     tone(659, 0.12, 'triangle', 0.05, 0.1)

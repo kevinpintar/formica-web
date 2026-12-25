@@ -208,6 +208,7 @@ button {
   font-weight: 750;
   background: #f3ddb0;
   color: #9a6410;
+  white-space: nowrap;
 }
 
 .badge.easy { background: #dce8d4; color: var(--moss); }
@@ -276,26 +277,109 @@ button {
 }
 
 .hud {
-  display: grid;
-  grid-template-columns: auto 1fr auto;
+  display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: space-between;
+  gap: 6px;
   margin: 2px 0 6px;
+}
+
+.hud-lead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+
+.turbo-pill {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 3px 8px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  flex: 0 0 auto;
+  color: #7a4a08;
+  background: linear-gradient(180deg, #ffe08a, #f0b43a);
+  box-shadow:
+    0 0 0 1px rgba(224, 162, 58, 0.55),
+    0 0 12px rgba(240, 180, 58, 0.55);
+  animation: turbo-glow 1.4s ease-in-out infinite;
+}
+
+.turbo-banner {
+  position: absolute;
+  left: 50%;
+  top: 42%;
+  z-index: 8;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  border-radius: 999px;
+  padding: 10px 22px;
+  font-size: 1.35rem;
+  font-weight: 850;
+  letter-spacing: 0.04em;
+  color: #6d3f06;
+  background: linear-gradient(180deg, #ffe7a0, #f0b43a 58%, #e0a23a);
+  box-shadow:
+    0 10px 24px rgba(90, 52, 28, 0.22),
+    0 0 0 2px rgba(255, 248, 238, 0.7),
+    0 0 22px rgba(240, 180, 58, 0.7);
+  animation: turbo-banner-in 1.05s cubic-bezier(0.2, 0.9, 0.2, 1) forwards;
+}
+
+@keyframes turbo-banner-in {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -42%) scale(0.72);
+  }
+  18% {
+    opacity: 1;
+    transform: translate(-50%, -54%) scale(1.08);
+  }
+  42% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -118%) scale(0.42);
+  }
+}
+
+@keyframes turbo-glow {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 1px rgba(224, 162, 58, 0.55),
+      0 0 10px rgba(240, 180, 58, 0.45);
+  }
+  50% {
+    box-shadow:
+      0 0 0 1px rgba(224, 162, 58, 0.8),
+      0 0 16px rgba(240, 180, 58, 0.75);
+  }
 }
 
 .timer {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 4px;
+  flex: 0 0 auto;
   font-variant-numeric: tabular-nums;
   font-weight: 800;
-  font-size: 1.15rem;
-  letter-spacing: 0.04em;
+  font-size: 1.05rem;
+  letter-spacing: 0.03em;
 }
 
 .hud-score {
   text-align: right;
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 .hud-score .score-line {
@@ -308,6 +392,7 @@ button {
 }
 
 .game-stage {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
