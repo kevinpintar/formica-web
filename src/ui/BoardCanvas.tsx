@@ -11,6 +11,7 @@ interface BoardCanvasProps {
   trips: AntTrip[]
   colorBlind: boolean
   revision: number
+  speedMultiplier?: number
 }
 
 interface LiveAnt {
@@ -21,29 +22,42 @@ interface LiveAnt {
   inbound: RoutePoint[] | null
 }
 
-export function BoardCanvas({ board, palette, trips, colorBlind, revision }: BoardCanvasProps) {
+export function BoardCanvas({
+  board,
+  palette,
+  trips,
+  colorBlind,
+  revision,
+  speedMultiplier = 1,
+}: BoardCanvasProps) {
   const pixelRef = useRef<HTMLCanvasElement>(null)
   const antRef = useRef<HTMLCanvasElement>(null)
   const ants = useRef<LiveAnt[]>([])
   const frame = useRef(0)
   const boardRef = useRef(board)
+  const speedRef = useRef(speedMultiplier)
   useEffect(() => {
     boardRef.current = board
   }, [board])
+  useEffect(() => {
+    speedRef.current = Math.max(1, speedMultiplier)
+  }, [speedMultiplier])
 
   useEffect(() => {
     const now = performance.now()
+    const speed = Math.max(1, speedRef.current)
     for (const trip of trips) {
       ants.current.push({
         trip,
-        born: now + Math.random() * 90,
-        duration: antTripDurationMs(),
+        born: now + (Math.random() * 90) / speed,
+        duration: antTripDurationMs() / speed,
         outbound: antRouteToPixel(boardRef.current, trip.target),
         inbound: null,
       })
     }
-    if (ants.current.length > 56) {
-      ants.current.splice(0, ants.current.length - 56)
+    const cap = speed > 1 ? 80 : 56
+    if (ants.current.length > cap) {
+      ants.current.splice(0, ants.current.length - cap)
     }
   }, [trips])
 

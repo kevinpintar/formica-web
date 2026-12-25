@@ -21,6 +21,15 @@ import {
 import { buildDebugSnapshot, type DebugSnapshot } from '../core/debugSnapshot'
 import { extraSlotRemaining, magnetRemaining, RulesEngine, shuffleRemaining } from '../core/rules'
 import {
+  TURBO_AUTO_PULL_INTERVAL_MS,
+  TURBO_SPEED_MULTIPLIER,
+  getTurboAutoPullChannel,
+  isTurboActive,
+  turboDispatchIntervalMs,
+  turboMaxInFlight,
+  turboScaleMs,
+} from '../core/turbo'
+import {
   formatMmss,
   hudScoreLabel,
   recordFailure,
@@ -65,12 +74,22 @@ export function Game({ puzzle, settings, reuseSeed, onBack, onSettingsChange, on
   const antsBusy = useRef(false)
   const antsQueued = useRef(false)
   const [antsInFlight, setAntsInFlight] = useState(false)
+  const [turboActive, setTurboActive] = useState(false)
+  const [turboBanner, setTurboBanner] = useState(false)
+  const turboRef = useRef(false)
+  const turboAnnounced = useRef(false)
+  const overlayOpenRef = useRef(false)
+  const selectChannelRef = useRef<(channel: number) => void>(() => {})
   puzzleRef.current = puzzle
 
   const startRun = useCallback(
     (seed?: string | null) => {
       setPreparing(true)
       recorded.current = false
+      turboAnnounced.current = false
+      turboRef.current = false
+      setTurboActive(false)
+      setTurboBanner(false)
       setOutcome(null)
       setSnapshot(null)
       setTrips([])
@@ -124,6 +143,7 @@ export function Game({ puzzle, settings, reuseSeed, onBack, onSettingsChange, on
   const overlayOpen = showSettings || snapshot !== null
 
   useEffect(() => {
+    overlayOpenRef.current = overlayOpen
     setClock((current) => (overlayOpen ? pauseClock(current, Date.now()) : resumeClock(current, Date.now())))
   }, [overlayOpen])
 
@@ -156,17 +176,19 @@ export function Game({ puzzle, settings, reuseSeed, onBack, onSettingsChange, on
         const flyingBySlot = current.state.slots.map((_, index) =>
           current.state.inFlight.filter((trip) => trip.slot === index).length,
         )
+        const turbo = turboRef.current
         const limits = current.state.slots.map((slot, index) => {
           if (!slot || slot.remaining <= 0) return 0
           if (!current.state.board.hasUnclaimedExposed(slot.stack.colorIndex)) return 0
-          return Math.max(0, computeMaxInFlight(slot.remaining + flyingBySlot[index]) - flyingBySlot[index])
+          const cap = turboMaxInFlight(computeMaxInFlight(slot.remaining + flyingBySlot[index]), turbo)
+          return Math.max(0, cap - flyingBySlot[index])
         })
         const next = new RulesEngine(current.state, true)
         const events = next.collectAntBatch(limits, false)
         const dispatched = events.find((event) => event.type === 'antsDispatched')
         if (!dispatched || dispatched.type !== 'antsDispatched' || dispatched.trips.length === 0) {
           if (current.state.inFlight.length > 0) {
-            await sleep(antPickupDelayMs())
+            await sleep(antPickupDelayMs(turboScaleMs(ANT_TRIP_DURATION_MS, turboRef.current)))
             const pickup = new RulesEngine(engineRef.current.state, true)
             const pickupEvents = pickup.completePickups()
             publishEngine(pickup)
@@ -199,11 +221,14 @@ export function Game({ puzzle, settings, reuseSeed, onBack, onSettingsChange, on
           remainingDispatchable.length > 0
             ? Math.max(...remainingDispatchable)
             : Math.max(1, ...next.state.inFlight.map((trip) => trip.slot).map((slot) => next.state.slots[slot]?.remaining ?? 1))
-        const interval = computeDispatchIntervalMs(
-          paceRemaining,
-          Math.max(1, remainingDispatchable.length || next.state.inFlight.length),
+        const interval = turboDispatchIntervalMs(
+          computeDispatchIntervalMs(
+            paceRemaining,
+            Math.max(1, remainingDispatchable.length || next.state.inFlight.length),
+          ),
+          turboRef.current,
         )
-        const pickupDelay = antPickupDelayMs()
+        const pickupDelay = antPickupDelayMs(turboScaleMs(ANT_TRIP_DURATION_MS, turboRef.current))
         await sleep(pickupDelay)
         const afterPickup = new RulesEngine(engineRef.current.state, true)
         for (const trip of dispatched.trips) afterPickup.completePickup(trip.id)
@@ -215,7 +240,10 @@ export function Game({ puzzle, settings, reuseSeed, onBack, onSettingsChange, on
         }
         await sleep(Math.max(0, interval - pickupDelay))
       }
-      await sleep(ANT_TRIP_DURATION_MS + ANT_TRIP_DURATION_JITTER_MS - antPickupDelayMs())
+      await sleep(
+        turboScaleMs(ANT_TRIP_DURATION_MS + ANT_TRIP_DURATION_JITTER_MS, turboRef.current) -
+          antPickupDelayMs(turboScaleMs(ANT_TRIP_DURATION_MS, turboRef.current)),
+      )
     } finally {
       antsBusy.current = false
       setAntsInFlight(false)
@@ -283,6 +311,46 @@ export function Game({ puzzle, settings, reuseSeed, onBack, onSettingsChange, on
       // Slot full or empty channel.
     }
   }
+  useEffect(() => {
+    selectChannelRef.current = selectChannel
+  })
+
+  useEffect(() => {
+    if (!engine || preparing) {
+      turboRef.current = false
+      setTurboActive(false)
+      return
+    }
+    const active = isTurboActive(engine.state.channels, engine.state.slots, engine.outcome)
+    turboRef.current = active
+    setTurboActive(active)
+    if (active && !turboAnnounced.current) {
+      turboAnnounced.current = true
+      setTurboBanner(true)
+      playSound('turbo', settings)
+      haptic('success', settings)
+      const hide = window.setTimeout(() => setTurboBanner(false), 1050)
+      return () => window.clearTimeout(hide)
+    }
+    if (!active) {
+      turboAnnounced.current = false
+      setTurboBanner(false)
+    }
+  }, [engine, preparing, revision, settings])
+
+  useEffect(() => {
+    if (!turboActive || preparing) return
+    const tryAutoPull = () => {
+      if (overlayOpenRef.current || document.hidden) return
+      const current = engineRef.current
+      if (!current) return
+      const channel = getTurboAutoPullChannel(current.state, current.outcome)
+      if (channel !== null) selectChannelRef.current(channel)
+    }
+    tryAutoPull()
+    const id = window.setInterval(tryAutoPull, TURBO_AUTO_PULL_INTERVAL_MS)
+    return () => window.clearInterval(id)
+  }, [turboActive, preparing, overlayOpen, revision])
 
   const activateBooster = (kind: 'extra' | 'shuffle' | 'magnet') => {
     if (!engineRef.current || engineRef.current.outcome !== 'playing') return
@@ -364,7 +432,14 @@ export function Game({ puzzle, settings, reuseSeed, onBack, onSettingsChange, on
         </div>
       </div>
       <div className="hud">
-        <span className={`badge ${band.split('–')[0].toLowerCase()}`}>{band}</span>
+        <div className="hud-lead">
+          <span className={`badge ${band.split('–')[0].toLowerCase()}`}>{band}</span>
+          {turboActive && (
+            <span className="turbo-pill" aria-label="Turbo mode">
+              Turbo!
+            </span>
+          )}
+        </div>
         <div className="timer" aria-label={`Elapsed time ${formatMmss(elapsed)}`}>
           <span aria-hidden="true">⏱</span>
           <span>{formatMmss(elapsed)}</span>
@@ -375,12 +450,18 @@ export function Game({ puzzle, settings, reuseSeed, onBack, onSettingsChange, on
         </div>
       </div>
       <div className="game-stage">
+        {turboBanner && (
+          <div className="turbo-banner" aria-live="polite">
+            Turbo!
+          </div>
+        )}
         <BoardCanvas
           board={engine.state.board}
           palette={puzzle.palette}
           trips={trips}
           colorBlind={settings.colorBlindSymbols}
           revision={revision}
+          speedMultiplier={turboActive ? TURBO_SPEED_MULTIPLIER : 1}
         />
         <div className={`slots ${slots.length === 6 ? 'six' : ''}`}>
           {slots.map((slot, index) => (
