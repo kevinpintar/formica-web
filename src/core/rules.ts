@@ -331,11 +331,21 @@ export class RulesEngine {
   private magnetStuckSlot(index: number, events: GameEvent[]): void {
     const staged = this.state.slots[index]
     if (!staged || staged.remaining <= 0) throw new Error('invalidMagnetTarget')
-    const color = staged.stack.colorIndex
-    let remaining = staged.remaining
+    const flying = this.state.inFlight.filter((trip) => trip.slot === index)
+    for (const trip of flying) this.pickupTrip(trip.id, events)
+
+    const current = this.state.slots[index]
+    if (!current || current.remaining <= 0) {
+      this.clearFinishedSlotsInto(events)
+      return
+    }
+
+    const color = current.stack.colorIndex
+    let remaining = current.remaining
     const collected: GridCoord[] = []
     for (const coord of this.state.board.unclaimedExposedCoords(color)) {
       if (remaining <= 0) break
+      if (this.state.board.isClaimed(coord.row, coord.col)) continue
       this.state.board.clear(coord)
       collected.push(coord)
       remaining -= 1
@@ -343,21 +353,16 @@ export class RulesEngine {
     if (remaining > 0) {
       for (const coord of this.state.board.remainingCoords(color)) {
         if (remaining <= 0) break
+        if (this.state.board.isClaimed(coord.row, coord.col)) continue
         this.state.board.clear(coord)
         collected.push(coord)
         remaining -= 1
       }
     }
-    staged.remaining = remaining
-    this.state.inFlight = this.state.inFlight.filter(
-      (trip) => !collected.some((coord) => coord.row === trip.target.row && coord.col === trip.target.col),
-    )
+    current.remaining = remaining
     this.state.collected += collected.length
     if (collected.length > 0) events.push({ type: 'pixelsCollected', coords: collected })
-    if (staged.remaining <= 0) {
-      this.state.slots[index] = null
-      events.push({ type: 'stackCleared', slot: index, stackID: staged.stack.id })
-    }
+    this.clearFinishedSlotsInto(events)
   }
 
   private magnetColor(color: number, events: GameEvent[]): void {

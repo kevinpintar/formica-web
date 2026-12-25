@@ -1,4 +1,13 @@
-import { clusteringDistance, linearToSrgb, oklabChroma, oklabHue, oklabToSrgb, srgbToLinear, srgbToOklab } from './oklab'
+import {
+  clusteringDistance,
+  deltaE,
+  linearToSrgb,
+  oklabChroma,
+  oklabHue,
+  oklabToSrgb,
+  srgbToLinear,
+  srgbToOklab,
+} from './oklab'
 import { fnv1a64, mixHash, SeededGenerator } from './rng'
 import type {
   BiasSettings,
@@ -12,6 +21,7 @@ import type {
 import { clampBias, clampGridSize, clampHueCount, FORMICA_VERSION } from './types'
 
 const MAX_ITERATIONS = 24
+const NEAR_DUPLICATE_DELTA_E = 0.02
 
 export function downscale(image: RGBImage, size: number): RGBImage {
   if (image.width === size && image.height === size) return image
@@ -113,20 +123,72 @@ export function quantize(
     }
   }
 
-  const compactCounts = new Array<number>(compactLabs.length).fill(0)
-  for (const cell of cells) compactCounts[cell] += 1
+  const merged = mergeNearDuplicateHues(compactLabs, cells)
+  const sorted = sortPaletteLabs(merged.labs)
+  const sortRemap = new Array<number>(merged.labs.length).fill(0)
+  for (let i = 0; i < merged.labs.length; i += 1) {
+    sortRemap[i] = sorted.findIndex((lab) => lab === merged.labs[i])
+  }
+  const remappedCells = merged.cells.map((cell) => sortRemap[cell] ?? cell)
+  const finalCounts = new Array<number>(sorted.length).fill(0)
+  for (const cell of remappedCells) finalCounts[cell] += 1
 
-  const palette: PaletteColor[] = compactLabs.map((lab) => ({
+  const palette: PaletteColor[] = sorted.map((lab) => ({
     srgb: oklabToSrgb(lab),
     oklab: lab,
   }))
-  const grid: QuantizedGrid = { size: n, cells }
+  const grid: QuantizedGrid = { size: n, cells: remappedCells }
   return {
     palette,
     grid,
-    colorCounts: compactCounts,
+    colorCounts: finalCounts,
     effectiveHueCount: palette.length,
   }
+}
+
+function sortPaletteLabs(labs: OklabColor[]): OklabColor[] {
+  return [...labs].sort((lhs, rhs) => {
+    if (Math.abs(lhs.L - rhs.L) > 1e-9) return lhs.L - rhs.L
+    if (Math.abs(oklabHue(lhs) - oklabHue(rhs)) > 1e-9) return oklabHue(lhs) - oklabHue(rhs)
+    return oklabChroma(lhs) - oklabChroma(rhs)
+  })
+}
+
+function mergeNearDuplicateHues(
+  labs: OklabColor[],
+  cells: number[],
+): { labs: OklabColor[]; cells: number[] } {
+  const currentLabs = labs.map((lab) => ({ ...lab }))
+  const currentCells = cells.slice()
+  let merged = true
+  while (merged && currentLabs.length > 1) {
+    merged = false
+    const counts = new Array<number>(currentLabs.length).fill(0)
+    for (const cell of currentCells) counts[cell] += 1
+    outer: for (let i = 0; i < currentLabs.length; i += 1) {
+      for (let j = i + 1; j < currentLabs.length; j += 1) {
+        if (deltaE(currentLabs[i], currentLabs[j]) >= NEAR_DUPLICATE_DELTA_E) continue
+        const keep = counts[i] >= counts[j] ? i : j
+        const drop = keep === i ? j : i
+        const total = Math.max(1, counts[keep] + counts[drop])
+        currentLabs[keep] = {
+          L: (currentLabs[keep].L * counts[keep] + currentLabs[drop].L * counts[drop]) / total,
+          a: (currentLabs[keep].a * counts[keep] + currentLabs[drop].a * counts[drop]) / total,
+          b: (currentLabs[keep].b * counts[keep] + currentLabs[drop].b * counts[drop]) / total,
+        }
+        for (let c = 0; c < currentCells.length; c += 1) {
+          if (currentCells[c] === drop) currentCells[c] = keep
+        }
+        currentLabs.splice(drop, 1)
+        for (let c = 0; c < currentCells.length; c += 1) {
+          if (currentCells[c] > drop) currentCells[c] -= 1
+        }
+        merged = true
+        break outer
+      }
+    }
+  }
+  return { labs: currentLabs, cells: currentCells }
 }
 
 export function colorCountsFor(grid: QuantizedGrid, paletteCount: number): number[] {

@@ -176,4 +176,31 @@ describe('applyBackgroundPattern', () => {
       expect(counts.reduce((sum, n) => sum + n, 0)).toBe(grid.size * grid.size)
     },
   )
+
+  it('does not paint checker tiles with two near-duplicate dark palette hues', () => {
+    const palette = paletteFromRgb([
+      CREAM,
+      { r: 0.01, g: 0.01, b: 0.01 },
+      { r: 0.018, g: 0.016, b: 0.014 },
+      CORAL,
+      TEAL,
+    ])
+    const size = 32
+    const cells = new Array<number>(size * size).fill(0)
+    for (let row = 10; row < 22; row += 1) {
+      for (let col = 10; col < 22; col += 1) {
+        cells[row * size + col] = row < 16 ? 3 : 4
+      }
+    }
+    const grid = { size, cells }
+    const info = detectSolidBackground(grid, palette)
+    expect(info.detected).toBe(true)
+    const next = applyBackgroundPattern(grid, palette, info, 'checker')
+    const used = new Set<number>()
+    for (let i = 0; i < next.cells.length; i += 1) {
+      if (info.mask[i] === 1) used.add(next.cells[i])
+    }
+    expect(used.has(1) && used.has(2)).toBe(false)
+    expect(used.size).toBeGreaterThanOrEqual(2)
+  })
 })
